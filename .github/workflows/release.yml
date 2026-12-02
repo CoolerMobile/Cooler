@@ -420,7 +420,8 @@ jobs:
 
           # asc's own --dry-run still reserves an upload, so a dry run stops here
           if [[ "$DRY_RUN" == "true" ]]; then
-            unzip -l "$artifact" | grep -q 'Payload/.*\.app/Info.plist' || {
+            # no grep -q, an early exit would sigpipe unzip and fail under pipefail
+            unzip -l "$artifact" | grep 'Payload/.*\.app/Info.plist' > /dev/null || {
               echo "${artifact} has no app payload." >&2
               exit 1
             }
@@ -511,7 +512,8 @@ jobs:
 
             # the google services plugin only writes this when google-services.json
             # was decrypted and processed, which is what push needs
-            if ! unzip -p "$artifact" base/resources.pb | grep -aq google_app_id; then
+            # no grep -q, an early exit would sigpipe unzip and fail under pipefail
+            if ! unzip -p "$artifact" base/resources.pb | grep -a google_app_id > /dev/null; then
               echo "${artifact} has no google_app_id, firebase was not configured." >&2
               exit 1
             fi
