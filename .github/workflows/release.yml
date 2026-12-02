@@ -42,6 +42,14 @@ on:
         default: auto
         type: string
 
+      dry_run:
+        description: >-
+          Dry run: build on EAS, but never commit, tag, push, submit to a store
+          or publish a GitHub release
+        required: true
+        default: false
+        type: boolean
+
 concurrency:
   group: cooler-${{ inputs.channel }}-${{ inputs.platform }}
   cancel-in-progress: false
@@ -89,6 +97,11 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
+      # a dry run also checks types, so it fails before spending an eas build
+      - name: Typecheck
+        if: inputs.dry_run
+        run: bunx tsc --noEmit
+
       - name: Validate release options
         env:
           CHANNEL: ${{ inputs.channel }}
@@ -114,6 +127,7 @@ jobs:
           DISPATCH_CHANNEL: ${{ inputs.channel }}
           DISPATCH_PLATFORM: ${{ inputs.platform }}
           DISPATCH_SUBMIT: ${{ inputs.submit }}
+          DRY_RUN: ${{ inputs.dry_run }}
           REQUESTED_BUMP: ${{ inputs.bump }}
         run: |
           set -euo pipefail
@@ -162,28 +176,31 @@ jobs:
             fi
           done
 
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-
-          git add \
-            package.json \
-            app.json \
-            store.config.json \
-            android/app/build.gradle \
-            ios/Cooler/Info.plist \
-            ios/Cooler.xcodeproj/project.pbxproj
-
           if [[ "$channel" == "nightly" ]]; then
-            git commit -m "chore: release nightly v${version}"
             tag="nightly-v${version}"
             name="Cooler nightly v${version}"
             prerelease="true"
           else
-            git commit -m "chore: release v${version}"
             tag="v${version}"
             name="Cooler v${version}"
             prerelease="false"
           fi
+
+          # a dry run builds the checked out commit as is, the bump stays in
+          # this runner and nothing reaches the branch
+          if [[ "$DRY_RUN" == "true" ]]; then
+            git checkout -- .
+            echo "Dry run: resolved v${version}, building $(git rev-parse --short HEAD) without committing or pushing."
+
+            {
+              echo "### Dry run"
+              echo
+              echo "Would release \`${tag}\` for ${platform}. Nothing was committed, pushed, submitted or published."
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
           # The branch can advance between checkout and push — an unrelated
           # merge, or a concurrent release run for the other platform/channel —
@@ -191,6 +208,20 @@ jobs:
           # release commit onto the latest remote tip and retry to close the
           # race window.
           push_attempts=5
+
+          if [[ "$DRY_RUN" != "true" ]]; then
+            git add \
+              package.json \
+              app.json \
+              store.config.json \
+              android/app/build.gradle \
+              ios/Cooler/Info.plist \
+              ios/Cooler.xcodeproj/project.pbxproj
+
+            git commit -m "chore: release ${tag/nightly-v/nightly v}"
+          else
+            push_attempts=0
+          fi
 
           for attempt in $(seq 1 "$push_attempts"); do
             if git push origin "HEAD:${GITHUB_REF_NAME}"; then
@@ -368,6 +399,7 @@ jobs:
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
           ASC_PRIVATE_KEY_B64: ${{ secrets.ASC_PRIVATE_KEY_B64 }}
+          DRY_RUN: ${{ inputs.dry_run }}
         run: |
           set -euo pipefail
 
@@ -376,6 +408,21 @@ jobs:
           if [[ -z "$artifact" ]]; then
             echo "No iOS IPA was downloaded." >&2
             exit 1
+          fi
+
+          # asc's own --dry-run still reserves an upload, so a dry run stops here
+          if [[ "$DRY_RUN" == "true" ]]; then
+            unzip -l "$artifact" | grep -q 'Payload/.*\.app/Info.plist' || {
+              echo "${artifact} has no app payload." >&2
+              exit 1
+            }
+
+            message="Dry run: ${artifact} ($(du -h "$artifact" | cut -f1)) would be submitted to TestFlight."
+            echo "$message"
+            echo "### App Store submission" >> "$GITHUB_STEP_SUMMARY"
+            echo >> "$GITHUB_STEP_SUMMARY"
+            echo "$message" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
           fi
 
           echo "Submitting ${artifact} to TestFlight."
@@ -431,6 +478,8 @@ jobs:
         run: bun install --frozen-lockfile
 
       - name: Submit bundle
+        env:
+          DRY_RUN: ${{ inputs.dry_run }}
         run: |
           set -euo pipefail
 
@@ -439,6 +488,33 @@ jobs:
           if [[ -z "$artifact" ]]; then
             echo "No Android app bundle was downloaded." >&2
             exit 1
+          fi
+
+          # eas submit has no dry run, so check the bundle and stop
+          if [[ "$DRY_RUN" == "true" ]]; then
+            entries="$(unzip -l "$artifact")"
+
+            for entry in BundleConfig.pb base/manifest/AndroidManifest.xml base/resources.pb; do
+              if ! grep -q "$entry" <<< "$entries"; then
+                echo "${artifact} is missing ${entry}." >&2
+                exit 1
+              fi
+            done
+
+            # the google services plugin only writes this when google-services.json
+            # was decrypted and processed, which is what push needs
+            if ! unzip -p "$artifact" base/resources.pb | grep -aq google_app_id; then
+              echo "${artifact} has no google_app_id, firebase was not configured." >&2
+              exit 1
+            fi
+
+            track="$(jq -r '.submit.production.android.track' eas.json)"
+            message="Dry run: ${artifact} ($(du -h "$artifact" | cut -f1)) would be submitted to the Google Play ${track} track."
+            echo "$message"
+            echo "### Google Play submission" >> "$GITHUB_STEP_SUMMARY"
+            echo >> "$GITHUB_STEP_SUMMARY"
+            echo "$message" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
           fi
 
           echo "Submitting ${artifact} to Google Play."
@@ -461,6 +537,7 @@ jobs:
       github.triggering_actor == 'danfq' &&
       inputs.submit &&
       inputs.push_metadata &&
+      !inputs.dry_run &&
       inputs.channel == 'release'
     needs:
       - prepare
@@ -509,7 +586,7 @@ jobs:
 
   release:
     name: Publish GitHub Release
-    if: github.actor == 'danfq' && github.triggering_actor == 'danfq'
+    if: github.actor == 'danfq' && github.triggering_actor == 'danfq' && !inputs.dry_run
     needs:
       - prepare
       - build
