@@ -33,7 +33,6 @@ import {
 } from "lucide-react-native"
 import {
   ActivityIndicator,
-  Button as NativeButton,
   Platform,
   Pressable,
   ScrollView,
@@ -535,7 +534,17 @@ const ResourceLogsButton = ({ resource }: { resource: Resource }) => {
           </Pressable>
         </GlassView>
       ) : (
-        <NativeButton disabled={!isRunning} title="Logs" onPress={openLogs} />
+        // themed pill matching the glass one, the core react native button
+        // renders as a grey material button on android
+        <Button
+          variant="outline"
+          disabled={!isRunning}
+          accessibilityRole="button"
+          className="h-12 w-full gap-2 rounded-full"
+          onPress={openLogs}>
+          <Icon as={Logs} />
+          <Text className="text-sm font-semibold">Logs</Text>
+        </Button>
       )}
     </View>
   )
