@@ -58,6 +58,12 @@ for (const arg of args) if (!sections.includes(arg)) fail(`Unknown flag ${arg}. 
 const pushDefaults = args.size === 0
 const push = (section: string) => args.has(section) || (pushDefaults && section !== "--data-safety")
 
+// checked before any edit, so a missing csv never fails after the listing is committed
+const dataSafetyCsv = join(metadata, "data-safety.csv")
+if (push("--data-safety") && !existsSync(dataSafetyCsv)) {
+  fail("No metadata/android/data-safety.csv. Export it from Play Console > App content > Data safety.")
+}
+
 // the package the eas submit profile ships, read from app.json so the two never drift
 const app = JSON.parse(readFileSync(join(root, "app.json"), "utf8"))
 const packageName: string | undefined = app.expo?.android?.package
@@ -74,8 +80,10 @@ const loadServiceAccount = (): ServiceAccount => {
   if (!inline && !path) {
     fail("Set GOOGLE_PLAY_SERVICE_ACCOUNT to the Play service account key path (or GOOGLE_PLAY_SERVICE_ACCOUNT_JSON to its contents).")
   }
-  if (path && !existsSync(path)) fail(`No service account key at ${path}.`)
-  return JSON.parse(inline ?? readFileSync(path!, "utf8"))
+  // inline json wins, so an unused stale path never blocks it
+  if (inline) return JSON.parse(inline)
+  if (!existsSync(path!)) fail(`No service account key at ${path}.`)
+  return JSON.parse(readFileSync(path!, "utf8"))
 }
 
 /**
@@ -216,9 +224,7 @@ if (push("--listing") || push("--images")) {
 
 // data safety has no edit, it applies straight away
 if (push("--data-safety")) {
-  const path = join(metadata, "data-safety.csv")
-  if (!existsSync(path)) fail("No metadata/android/data-safety.csv. Export it from Play Console > App content > Data safety.")
-  const csv = readFileSync(path, "utf8")
+  const csv = readFileSync(dataSafetyCsv, "utf8")
   if (dryRun) {
     console.log("Dry run: skipped data safety, its endpoint has no validate-only mode.")
   } else {
