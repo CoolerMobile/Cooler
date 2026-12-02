@@ -177,39 +177,62 @@ Researched December 2026 against the Expo Submit docs, the `eas.json` reference,
 | Submit script | `scripts/submit-android.ts <aab>` wraps `eas submit --platform android --profile production --non-interactive --wait`. Used by both `bun release` and CI. |
 | Signing | EAS manages the upload keystore per package name (`eas credentials --platform android`). Google re-signs with the Play App Signing key, so Play installs and GitHub APK installs can't update each other. |
 | Target API | Play requires **API 36** for new apps and updates since Aug 31, 2026. Expo SDK 57 / RN 0.86 already targets 36. |
-| EAS Metadata | **Does not support Google Play.** The listing lives in Play Console (or fastlane `supply` if it ever needs automating). |
+| EAS Metadata | **Does not support Google Play.** `scripts/play-store.ts` pushes the listing instead (see below). |
+| Service accounts | Two different keys, both assigned on EAS. **Play submissions**: `eas-459@coolermobile.iam.gserviceaccount.com` (Cloud project `coolermobile`). **FCM v1 push**: `firebase-adminsdk-fbsvc@cooler-coolify.iam.gserviceaccount.com` (Firebase project `cooler-coolify`). The Firebase key has no Play access, so mixing them up makes `eas submit` fail with a 403. Local copies live in `~/.config/cooler/` (`play-service-account.json`, `fcm-service-account.json`), never in the repo. |
+| Push (FCM) | `google-services.json` is committed through **git-crypt**, at the root (the `android.googleServicesFile` source for prebuild) and in `android/app` (what the committed native project builds with). The Google Services Gradle plugin is applied in `android/`. EAS gets the file after the `eas-build-pre-install` unlock. |
 
-### What EAS covers on Android, and what it doesn't
+### What's automated on Android, and what isn't
 
 | Step | Tool |
 | --- | --- |
 | Build the `.aab` | `eas build --platform android --profile production` (or `bun release --android --submit`) |
 | Upload to a Play track | `eas submit` via `scripts/submit-android.ts` |
 | Upload keystore | `eas credentials` (EAS generates it on the first build for the package) |
-| Play Console app, store listing, graphics | ❌ Play Console by hand |
-| App content declarations (privacy, data safety, rating, ads, audience) | ❌ Play Console by hand |
+| Store listing text, contact details, icon, feature graphic, screenshots | `scripts/play-store.ts` from `metadata/android/` (Play Developer Publishing API) |
+| Data safety | `scripts/play-store.ts --data-safety` from `metadata/android/data-safety.csv` |
+| App access, ads, content rating, target audience, category, government/financial/health declarations | ❌ Play Console by hand. **The Publishing API has no endpoint for these.** |
 | Promote internal to production, send for review | ❌ Play Console by hand |
+
+### Store listing as code (`scripts/play-store.ts`)
+
+The Android counterpart of `asc metadata push`. Sources in `metadata/android/`:
+
+- `listing.json`: `defaultLanguage`, `contactEmail`, `contactWebsite`, and per-language `title` (max 30), `shortDescription` (max 80) and `fullDescription` (max 4000). The script checks the limits before sending.
+- `images/`: `icon.png` (512 x 512, rendered from `icon.svg`), `featureGraphic.jpg` (1024 x 500, from `feature-graphic.svg`) and `phoneScreenshots/*.jpg` (sorted by name). The whole folder is git-crypt encrypted, like `screenshots/`.
+- `data-safety.csv`: the Data safety form in Play Console's CSV export format (Google's template with Cooler's answers filled in). To change answers, export from Play Console, edit, and replace the file.
+
+```bash
+export GOOGLE_PLAY_SERVICE_ACCOUNT=~/.config/cooler/play-service-account.json
+
+bun scripts/play-store.ts --dry-run          # uploads into a temporary edit, validates it, discards it
+bun scripts/play-store.ts                    # listing, images and data safety
+bun scripts/play-store.ts --listing          # or any of --listing, --images, --data-safety
+```
+
+Listing text, details and images are sent in one edit, so a failure leaves Play untouched. Images are replaced, never appended. Data safety has its own endpoint, which applies immediately and has no dry-run mode.
+
+Re-taking screenshots: `android emulator create medium_phone`, `android emulator start medium_phone`, install a release APK, switch to dark mode (`adb shell cmd uimode night yes`), clean the status bar with SystemUI demo mode, start the demo, then `adb exec-out screencap -p`. Convert to JPEG (Play rejects alpha). Coordinate taps are more reliable than `uiautomator dump`, which fails while the demo's live deployment is animating.
 
 ### One-time setup (Play Console + Google Cloud)
 
-Nothing here is automatable through EAS. Walk the user through it; don't guess on their behalf.
+Steps 1 and 2 are done for this app. They're kept here for reference.
 
 1. **Create the app** in [Play Console](https://play.google.com/console) > **Create app**: name "Cooler for Coolify", default language en-US, App, Free. Accept the declarations.
 2. **Service account key for `eas submit`** ([expo.fyi guide](https://expo.fyi/creating-google-service-account)):
    1. Google Cloud Console > IAM & Admin > Service Accounts > **Create service account**, then **Manage keys > Create new key > JSON**. Keep the JSON out of git.
    2. Enable the **Google Play Android Developer API** for that Cloud project.
    3. Play Console > **Users and permissions > Invite new users** with the service account email. On **App permissions**, pick Cooler and grant: View app information; Edit and delete draft apps; Release to production, exclude devices, and use Play App Signing; Release apps to testing tracks; Manage testing tracks and edit tester lists; Manage store presence.
-   4. Upload it to EAS: `eas credentials --platform android` > profile `production` > Google Service Account > *Manage your Google Service Account Key for Play Store Submissions* > *Set up*. (Or Expo dashboard > Credentials > Android > `app.getcooler.cooler` > Service credentials.) With the key assigned on EAS, CI needs only `EXPO_TOKEN`, which it already has.
-3. **Dashboard > Set up your app**: all of these must be complete before a release can leave draft:
+   4. Upload it to EAS: `eas credentials --platform android` > profile `production` > Google Service Account > *Manage your Google Service Account Key for Play Store Submissions* > *Set up*. (Or Expo dashboard > Credentials > Android > `app.getcooler.cooler` > Service credentials.) Pick the **Play** key here, not the Firebase one. With the key assigned on EAS, CI needs only `EXPO_TOKEN`, which it already has.
+3. **Dashboard > Set up your app**: all of these must be complete before a release can leave draft. Privacy policy, Data safety, contact details and the store listing come from `scripts/play-store.ts`; the rest is by hand:
    - **App access**: Cooler needs a Coolify instance and API token, but the built-in demo covers every feature. Say so, and point reviewers at the demo (mirror the iOS review notes).
    - **Ads**: no ads.
    - **Content rating**: IARC questionnaire (category Utility/Productivity; no objectionable content).
    - **Target audience**: 18+ (avoids the Families policy).
-   - **Data safety**: mirror `metadata/app-privacy.json` (the iOS privacy labels). Account for Sentry crash reports and CoolerCloud / CoolerBridge push data; the Coolify token stays on device.
+   - **Data safety**: `metadata/android/data-safety.csv`. Collected, never shared, encrypted in transit, deletable in the app: name, email and user ID (optional CoolerCloud account; app functionality and account management), crash logs and diagnostics (self-hosted Sentry, always on; analytics), device IDs (Expo push token, optional; app functionality). The Coolify token stays on device.
    - **Privacy policy**: `https://getcooler.app/legal/privacy`.
    - **Government apps, financial features, health**: not applicable.
    - **App category**: Tools (Play has no "Developer Tools"), plus contact email and website `https://getcooler.app`.
-4. **Main store listing** (Grow users > Store presence > Main store listing). Reuse the copy from `store.config.json`, adapted, no em-dashes:
+4. **Main store listing**: pushed by `scripts/play-store.ts`. The rules it was written against, for future edits (no em-dashes):
    - App name: max 30 chars ("Cooler for Coolify").
    - Short description: max **80 chars**, no emojis, no "best/#1/free" style claims, no calls to action.
    - Full description: max 4000 chars. Replace iOS-only wording ("iPhone", "Face ID", "iOS Keychain") with Android equivalents ("Android phone", "biometrics", "Android Keystore").
@@ -262,8 +285,9 @@ bun release --eas --submit
 - **Package name is permanent.** So is the Play App Signing key once enrolled.
 - **`releaseStatus: completed` fails on a never-published app** ("Only releases with status draft may be created on draft app"). Keep `draft` until the first production release is live.
 - **versionCode** is remote (`appVersionSource: remote`), so every `production` and `release` build bumps it. Play rejects reused versionCodes; if a submit fails with "Version code N has already been used", just rebuild.
-- **Push notifications on Android** need FCM: `google-services.json` (registered for `app.getcooler.cooler`) is gitignored and not wired into the build yet (`android.googleServicesFile` in `app.json` plus an FCM v1 key in `eas credentials`). Without it, Android builds can't get push tokens. Separate from store submission, but check it before calling the Android app done.
-- **Permissions Play may question**: `SYSTEM_ALERT_WINDOW` is in the merged manifest by default from Expo. It isn't a restricted permission, but if Cooler doesn't need it, add it to `android.blockedPermissions` in `app.json`. `CAMERA` is fine (QR sign-in).
+- **`android/` is committed**, so EAS builds it as-is and never runs prebuild. Any native change made through `app.json` (permissions, `googleServicesFile`, plugins) must also be made in `android/`, by hand or by re-running prebuild and committing the result.
+- **Push notifications on Android** go through FCM. The setup is in the facts table above; if `google-services.json` is ever regenerated, update both copies (`firebase apps:sdkconfig ANDROID <appId> --project cooler-coolify`).
+- **Permissions**: `SYSTEM_ALERT_WINDOW` is blocked in release builds (`android.blockedPermissions` plus `tools:node="remove"` in the main manifest); the debug manifest keeps it for the dev menu. `CAMERA` is fine (QR sign-in).
 - **Personal accounts created after Nov 13, 2023** would need 12 opted-in testers for 14 consecutive days plus Android device verification before production. Not the case for this account; note it if the app ever moves to a new account.
 
 ### Monitor
