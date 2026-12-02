@@ -44,7 +44,8 @@ const usage = [
   "Options:",
   "  --android     Build only for Android",
   "  --ios         Build only for iOS",
-  "  --nightly     Create a nightly/internal build (never submitted to a store)",
+  "  --submit      Submit iOS to TestFlight and Android to Google Play",
+  "  --nightly     Create a nightly/internal build",
   "  --eas           Dispatch the existing EAS GitHub workflow (both platforms unless --android or --ios)",
   "  --local         Build locally (the default)",
   "  --bump-only     Only update app and native versions, then print the new version",
@@ -77,6 +78,10 @@ const usage = [
   "the listing limits are checked before building.",
   "",
   "An Android release also builds an app bundle (.aab) with the production",
+  "profile and uploads it to the Google Play track set in eas.json. The installable",
+  ".apk is still attached to the GitHub release.",
+  "",
+  "An Android store submission also builds an app bundle (.aab) with the production",
   "profile and uploads it to the Google Play track set in eas.json. The installable",
   ".apk is still attached to the GitHub release.",
   "",
@@ -820,28 +825,6 @@ const androidBundle = artifacts.find(({ output }) => output.endsWith(".aab"))
 if (submit && androidBundle) {
   console.log(`Submitting Cooler v${version} to Google Play...`)
 
-  // the shared submit step, the same one the eas workflow runs: internal testing
-  // with the release notes, plus the listing and images with --push-metadata
-  run("bun", ["scripts/submit-android.ts", androidBundle.output, ...(pushPlayListing ? ["--listing"] : [])])
-
-  if (!pushPlayListing) {
-    console.log(
-      "The Google Play listing was not pushed. Push it on demand with " +
-        "`bun release --android --push-metadata`, or directly with `bun scripts/play.ts listing`."
-    )
-  }
-}
-
-// store review, once every upload and listing push is done; android first, since
-// ios waits for apple's processing
-if (review) {
-  if (androidBundle) {
-    console.log(`Promoting Cooler v${version} from Google Play internal testing to production...`)
-    run("bun", ["scripts/play.ts", "promote", "--to", "production"])
-  }
-
-  if (iosArtifact) {
-    console.log(`Sending Cooler v${version} to TestFlight testers and App Store review...`)
-    run("bun", ["scripts/review-ios.ts", iosArtifact.output])
-  }
+  // the shared submit step, the same one the eas workflow runs
+  run("bun", ["scripts/submit-android.ts", androidBundle.output])
 }

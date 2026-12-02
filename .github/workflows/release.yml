@@ -178,6 +178,40 @@ jobs:
             else
               add_target android "$channel" apk
 
+              if [[ "$DISPATCH_SUBMIT" == "true" ]]; then
+                add_target android production aab
+              fi
+            fi
+          done
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          # one build per artifact: the installable apk or ipa, plus the app
+          # bundle google play needs when android is submitted
+          targets="[]"
+
+          add_target() {
+            targets="$(
+              jq -c \
+                --arg platform "$1" \
+                --arg profile "$2" \
+                --arg extension "$3" \
+                '. + [{platform: $platform, profile: $profile, extension: $extension}]' \
+                <<< "$targets"
+            )"
+          }
+
+          for target_platform in "${platform_list[@]}"; do
+            if [[ "$target_platform" == "ios" ]]; then
+              if [[ "$channel" == "nightly" ]]; then
+                add_target ios nightly ipa
+              else
+                add_target ios production ipa
+              fi
+            else
+              add_target android "$channel" apk
+
               # the play bundle is only built for a submitted release, never a nightly
               if [[ "$DISPATCH_SUBMIT" == "true" && "$channel" == "release" ]]; then
                 add_target android production aab
@@ -460,20 +494,11 @@ jobs:
       - build
     runs-on: ubuntu-latest
 
-    # optional play key: with it the bundle goes up through fastlane supply with
-    # its release notes, without it eas submit uploads it without notes
-    env:
-      GOOGLE_PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON }}
-
     steps:
       - name: Check out prepared source
         uses: actions/checkout@v5
         with:
           ref: ${{ needs.prepare.outputs.sha }}
-
-      - name: Install fastlane
-        if: env.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON != '' && !inputs.dry_run
-        run: sudo gem install fastlane --no-document
 
       - name: Download Android app bundle
         uses: actions/download-artifact@v4
@@ -486,7 +511,7 @@ jobs:
         with:
           bun-version: latest
 
-      # the eas submit fallback uses the google service account key assigned on expo
+      # eas submit uses the google service account key assigned to the app on expo
       - name: Set up Expo and EAS
         uses: expo/expo-github-action@v8
         with:
@@ -497,8 +522,6 @@ jobs:
         run: bun install --frozen-lockfile
 
       - name: Submit bundle
-        env:
-          DRY_RUN: ${{ inputs.dry_run }}
         run: |
           set -euo pipefail
 
@@ -507,34 +530,6 @@ jobs:
           if [[ -z "$artifact" ]]; then
             echo "No Android app bundle was downloaded." >&2
             exit 1
-          fi
-
-          # eas submit has no dry run, so check the bundle and stop
-          if [[ "$DRY_RUN" == "true" ]]; then
-            entries="$(unzip -l "$artifact")"
-
-            for entry in BundleConfig.pb base/manifest/AndroidManifest.xml base/resources.pb; do
-              if ! grep -q "$entry" <<< "$entries"; then
-                echo "${artifact} is missing ${entry}." >&2
-                exit 1
-              fi
-            done
-
-            # the google services plugin only writes this when google-services.json
-            # was decrypted and processed, which is what push needs
-            # no grep -q, an early exit would sigpipe unzip and fail under pipefail
-            if ! unzip -p "$artifact" base/resources.pb | grep -a google_app_id > /dev/null; then
-              echo "${artifact} has no google_app_id, firebase was not configured." >&2
-              exit 1
-            fi
-
-            track="$(jq -r '.submit.production.android.track' eas.json)"
-            message="Dry run: ${artifact} ($(du -h "$artifact" | cut -f1)) would be submitted to the Google Play ${track} track."
-            echo "$message"
-            echo "### Google Play submission" >> "$GITHUB_STEP_SUMMARY"
-            echo >> "$GITHUB_STEP_SUMMARY"
-            echo "$message" >> "$GITHUB_STEP_SUMMARY"
-            exit 0
           fi
 
           echo "Submitting ${artifact} to Google Play."
