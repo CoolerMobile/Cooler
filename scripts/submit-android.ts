@@ -1,5 +1,5 @@
 import { existsSync, readFileSync } from "node:fs"
-import { join } from "node:path"
+import { join, resolve } from "node:path"
 
 /**
  * uploads an android app bundle to google play
@@ -27,9 +27,13 @@ const fail = (message: string): never => {
   process.exit(1)
 }
 
-const [aab, ...extra] = Bun.argv.slice(2)
-if (!aab || !existsSync(aab)) fail("Usage: bun scripts/submit-android.ts <path/to/app.aab> [eas submit flags]")
-if (!aab!.endsWith(".aab")) fail(`Google Play only accepts app bundles (.aab), got ${aab}.`)
+const [input, ...extra] = Bun.argv.slice(2)
+if (!input) fail("Usage: bun scripts/submit-android.ts <path/to/app.aab> [eas submit flags]")
+
+// resolved against the caller's directory, eas runs from the repo root
+const aab = resolve(input!)
+if (!existsSync(aab)) fail(`No app bundle at ${aab}.`)
+if (!aab.endsWith(".aab")) fail(`Google Play only accepts app bundles (.aab), got ${aab}.`)
 
 // the play track the eas submit profile targets
 const eas = JSON.parse(readFileSync(join(root, "eas.json"), "utf8"))
@@ -48,7 +52,7 @@ const upload = Bun.spawnSync(
     "--profile",
     "production",
     "--path",
-    aab!,
+    aab,
     "--non-interactive",
     "--wait",
     ...extra,
