@@ -10,16 +10,17 @@ import { extname, join } from "node:path"
  *
  * - listing.json: default language, contact details and the localized text
  * - images/: icon.png, featureGraphic.jpg and phoneScreenshots/*
- * - data-safety.csv: the data safety form, in play console's csv export format
+ * - data-safety.csv: optional, the data safety form exported from play console
  *
  * listing text, details and images go out in one edit, so a failure leaves play
- * untouched; data safety has its own endpoint and is sent after the edit
+ * untouched; data safety has its own endpoint and is only sent with --data-safety,
+ * since the form is usually kept in play console
  *
  * auth is the play service account key, from GOOGLE_PLAY_SERVICE_ACCOUNT (a path)
  * or GOOGLE_PLAY_SERVICE_ACCOUNT_JSON (the json itself, for ci)
  *
  * usage: bun scripts/play-store.ts [--listing] [--images] [--data-safety] [--dry-run]
- * with no section flags, every section is pushed
+ * with no section flags, the listing and images are pushed
  */
 
 const root = join(import.meta.dir, "..")
@@ -53,8 +54,9 @@ const args = new Set(Bun.argv.slice(2))
 const dryRun = args.delete("--dry-run")
 const sections = ["--listing", "--images", "--data-safety"]
 for (const arg of args) if (!sections.includes(arg)) fail(`Unknown flag ${arg}. Use ${sections.join(", ")} or --dry-run.`)
-const pushAll = args.size === 0
-const push = (section: string) => pushAll || args.has(section)
+// data safety is opt-in, everything else is pushed by default
+const pushDefaults = args.size === 0
+const push = (section: string) => args.has(section) || (pushDefaults && section !== "--data-safety")
 
 // the package the eas submit profile ships, read from app.json so the two never drift
 const app = JSON.parse(readFileSync(join(root, "app.json"), "utf8"))
@@ -214,7 +216,9 @@ if (push("--listing") || push("--images")) {
 
 // data safety has no edit, it applies straight away
 if (push("--data-safety")) {
-  const csv = readFileSync(join(metadata, "data-safety.csv"), "utf8")
+  const path = join(metadata, "data-safety.csv")
+  if (!existsSync(path)) fail("No metadata/android/data-safety.csv. Export it from Play Console > App content > Data safety.")
+  const csv = readFileSync(path, "utf8")
   if (dryRun) {
     console.log("Dry run: skipped data safety, its endpoint has no validate-only mode.")
   } else {

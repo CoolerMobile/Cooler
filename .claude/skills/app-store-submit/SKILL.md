@@ -189,7 +189,7 @@ Researched December 2026 against the Expo Submit docs, the `eas.json` reference,
 | Upload to a Play track | `eas submit` via `scripts/submit-android.ts` |
 | Upload keystore | `eas credentials` (EAS generates it on the first build for the package) |
 | Store listing text, contact details, icon, feature graphic, screenshots | `scripts/play-store.ts` from `metadata/android/` (Play Developer Publishing API) |
-| Data safety | `scripts/play-store.ts --data-safety` from `metadata/android/data-safety.csv` |
+| Data safety | Kept in Play Console. `scripts/play-store.ts --data-safety` can push it, but only from a CSV freshly exported from Play Console. |
 | Privacy policy URL, app access, ads, advertising ID, content rating, target audience, category, government/financial/health declarations | ❌ Play Console by hand. **The Publishing API has no endpoint for these.** |
 | Promote internal to production, send for review | ❌ Play Console by hand |
 
@@ -199,14 +199,14 @@ The Android counterpart of `asc metadata push`. Sources in `metadata/android/`:
 
 - `listing.json`: `defaultLanguage`, `contactEmail`, `contactWebsite`, and per-language `title` (max 30), `shortDescription` (max 80) and `fullDescription` (max 4000). The script checks the limits before sending.
 - `images/`: `icon.png` (512 x 512, rendered from `icon.svg`), `featureGraphic.jpg` (1024 x 500, from `feature-graphic.svg`) and `phoneScreenshots/*.jpg` (sorted by name). The whole folder is git-crypt encrypted, like `screenshots/`.
-- `data-safety.csv`: the Data safety form in Play Console's CSV export format (Google's template with Cooler's answers filled in). To change answers, export from Play Console, edit, and replace the file.
+- `data-safety.csv` (optional, not present today): the Data safety form, for `--data-safety`. **Start from Play Console > App content > Data safety > Export to CSV**, never from Google's downloadable sample: the sample is missing newer required questions (for example `PSL_SUPPORTED_ACCOUNT_CREATION_METHODS`) and the API rejects it.
 
 ```bash
 export GOOGLE_PLAY_SERVICE_ACCOUNT=~/.config/cooler/play-service-account.json
 
 bun scripts/play-store.ts --dry-run          # uploads into a temporary edit, validates it, discards it
-bun scripts/play-store.ts                    # listing, images and data safety
-bun scripts/play-store.ts --listing          # or any of --listing, --images, --data-safety
+bun scripts/play-store.ts                    # listing and images
+bun scripts/play-store.ts --listing          # or any of --listing, --images, --data-safety (opt-in)
 ```
 
 Listing text, details and images are sent in one edit, so a failure leaves Play untouched. Images are replaced, never appended. Data safety has its own endpoint, which applies immediately and has no dry-run mode.
@@ -223,12 +223,12 @@ Steps 1 and 2 are done for this app. They're kept here for reference.
    2. Enable the **Google Play Android Developer API** for that Cloud project.
    3. Play Console > **Users and permissions > Invite new users** with the service account email. On **App permissions**, pick Cooler and grant: View app information; Edit and delete draft apps; Release to production, exclude devices, and use Play App Signing; Release apps to testing tracks; Manage testing tracks and edit tester lists; Manage store presence.
    4. Upload it to EAS: `eas credentials --platform android` > profile `production` > Google Service Account > *Manage your Google Service Account Key for Play Store Submissions* > *Set up*. (Or Expo dashboard > Credentials > Android > `app.getcooler.cooler` > Service credentials.) Pick the **Play** key here, not the Firebase one. With the key assigned on EAS, CI needs only `EXPO_TOKEN`, which it already has.
-3. **Dashboard > Set up your app**: all of these must be complete before a release can leave draft. Data safety, contact details and the store listing come from `scripts/play-store.ts`; the rest, including the privacy policy URL, is by hand:
+3. **Dashboard > Set up your app**: all of these must be complete before a release can leave draft. The store listing and contact website come from `scripts/play-store.ts`; the rest, including the contact email and privacy policy URL, was done by hand in Play Console:
    - **App access**: Cooler needs a Coolify instance and API token, but the built-in demo covers every feature. Say so, and point reviewers at the demo (mirror the iOS review notes).
    - **Ads**: no ads.
    - **Content rating**: IARC questionnaire (category Utility/Productivity; no objectionable content).
    - **Target audience**: 18+ (avoids the Families policy).
-   - **Data safety**: `metadata/android/data-safety.csv`. Collected, never shared, encrypted in transit, deletable in the app: name, email and user ID (optional CoolerCloud account; app functionality and account management), crash logs and diagnostics (self-hosted Sentry, always on; analytics), device IDs (Expo push token, optional; app functionality). The Coolify token stays on device.
+   - **Data safety** (filled in Play Console). Intended answers: collected, never shared, encrypted in transit, deletable in the app: name, email and user ID (optional CoolerCloud account; app functionality and account management), crash logs and diagnostics (self-hosted Sentry, always on; analytics), device IDs (Expo push token, optional; app functionality). The Coolify token stays on device.
    - **Privacy policy**: `https://getcooler.app/legal/privacy`.
    - **Government apps, financial features, health**: not applicable.
    - **App category**: Tools (Play has no "Developer Tools"), plus contact email and website `https://getcooler.app`.
