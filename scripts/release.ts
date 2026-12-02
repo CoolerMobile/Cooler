@@ -44,7 +44,7 @@ const usage = [
   "Options:",
   "  --android     Build only for Android",
   "  --ios         Build only for iOS",
-  "  --submit      Submit iOS to TestFlight and Google Play",
+  "  --submit      Submit iOS to TestFlight and Android to Google Play",
   "  --nightly     Create a nightly/internal build",
   "  --eas           Dispatch the existing EAS GitHub workflow (both platforms unless --android or --ios)",
   "  --local         Build locally (the default)",
@@ -60,6 +60,10 @@ const usage = [
   "When pushing, the \"What's New\" is shown for review and must be confirmed before",
   "building. It reuses releaseNotes from store.config.json if set, else drafts them",
   "from commits. Set WHATS_NEW_YES=1 to skip the prompt (non-interactive).",
+  "",
+  "An Android store submission also builds an app bundle (.aab) with the production",
+  "profile and uploads it to the Google Play track set in eas.json. The installable",
+  ".apk is still attached to the GitHub release.",
   "",
   "Examples:",
   "  bun release",
@@ -518,13 +522,10 @@ const reviewWhatsNew = (): { wroteStoreConfig: boolean } => {
  */
 if (useEas) {
   const bump = requestedBump ?? "auto"
-  // Keep workflow dispatch compatible with the deployed input schema. "both"
-  // builds both platforms; android + submit also expands to both so a plain
-  // --submit still ships iOS, while an explicit --android release sends
-  // submit=false because there is no store submission yet.
+  // "both" builds both platforms, and submit ships each one to its own store
   const platform = both ? "both" : ios ? "ios" : "android"
-  const workflowSubmit = submit && (both || !android)
-  const pushMetadataRemote = pushMetadata && workflowSubmit
+  const workflowSubmit = submit
+  const pushMetadataRemote = pushMetadata && workflowSubmit && platform !== "android"
 
   // Review the What's New here in the terminal BEFORE dispatching to CI, then
   // commit store.config.json so the CI run (which checks out this branch) pushes
@@ -569,12 +570,10 @@ if (useEas) {
   const submissionDescription = !submit
     ? ""
     : both
-      ? ", TestFlight submission enabled; Google Play submission skipped"
-      : android
-        ? ", Google Play submission skipped because a developer account is not configured"
-        : ios
-          ? ", TestFlight submission enabled"
-          : ", TestFlight submission enabled; Google Play submission skipped"
+      ? ", TestFlight and Google Play submission enabled"
+      : ios
+        ? ", TestFlight submission enabled"
+        : ", Google Play submission enabled"
 
   const metadataDescription = pushMetadataRemote
     ? ", store metadata (listing + What's New) reviewed and queued for CI push"
@@ -607,6 +606,18 @@ const artifacts = platforms.map((platform) => ({
     `Cooler-${channel}-${version}-${platform}.${platform === "ios" ? "ipa" : "apk"}`
   ),
 }))
+
+// google play only takes app bundles, so a store submission also builds one
+// next to the installable apk that goes on the github release
+if (submit && platforms.includes("android")) {
+  artifacts.push({
+    platform: "android",
+    buildProfile: "production",
+    output: join(artifactDirectory, `Cooler-${channel}-${version}-android.aab`),
+  })
+}
+
+const releaseArtifacts = artifacts.filter(({ output }) => !output.endsWith(".aab"))
 
 const releaseNotesPath = join(artifactDirectory, "release-notes.md")
 
@@ -686,7 +697,7 @@ run("gh", [
   "release",
   "create",
   tag,
-  ...artifacts.map(({ output }) => output),
+  ...releaseArtifacts.map(({ output }) => output),
   "--target",
   releaseCommit,
   "--title",
@@ -723,8 +734,11 @@ if (submit && iosArtifact) {
   }
 }
 
-if (submit && platforms.includes("android")) {
-  console.log(
-    `Cooler v${version} was not submitted to Google Play because a Google Play Developer account is not configured.`
-  )
+const androidBundle = artifacts.find(({ output }) => output.endsWith(".aab"))
+
+if (submit && androidBundle) {
+  console.log(`Submitting Cooler v${version} to Google Play...`)
+
+  // the shared submit step, the same one the eas workflow runs
+  run("bun", ["scripts/submit-android.ts", androidBundle.output])
 }

@@ -1,14 +1,16 @@
 ---
 name: app-store-submit
-description: Release Cooler to the App Store with Expo/EAS — bump the version, build (remote EAS or local), and submit to TestFlight via the repo's `bun release` flow and `eas build`/`eas submit`. Covers what EAS does and the two things it does not (screenshots, App Store review submission).
+description: Release Cooler to the App Store and Google Play with Expo/EAS. Bump the version, build (remote EAS or local), and submit to TestFlight and the Play Console via the repo's `bun release` flow and `eas build`/`eas submit`. Covers what EAS does and what it does not (screenshots, App Store review submission, Play Console setup and store listing).
 user-invocable: true
 ---
 
-# App Store release & submission (Expo / EAS)
+# App Store & Google Play release & submission (Expo / EAS)
 
-This project ships with **Expo / EAS** (eas-cli, credentials already configured for danfq). The canonical entry point is the repo's **`bun release`** script (`scripts/release.ts`), which bumps the version everywhere, builds with EAS, tags + creates a GitHub release, and submits iOS to TestFlight. Prefer it over hand-running commands.
+This project ships with **Expo / EAS** (eas-cli, credentials already configured for danfq). The canonical entry point is the repo's **`bun release`** script (`scripts/release.ts`), which bumps the version everywhere, builds with EAS, tags + creates a GitHub release, and submits iOS to TestFlight and Android to Google Play. Prefer it over hand-running commands.
 
-> EAS account/config facts (from `eas.json`): submit profile `production` targets **`ascAppId: 6821412351`**; `appVersionSource: remote` with `autoIncrement` on the `production` profile. Build profiles: `development`, `preview`, `production`, `release` (Android apk), `nightly`.
+> EAS account/config facts (from `eas.json`): submit profile `production` targets **`ascAppId: 6821412351`** (iOS) and the Google Play **`internal`** track with `releaseStatus: draft` (Android); `appVersionSource: remote` with `autoIncrement` on the `production` profile. Build profiles: `development`, `preview`, `production` (iOS ipa, Android **aab**), `release` (Android apk), `nightly`.
+>
+> **Google Play / Android** is covered in its own section below: [Google Play (Android)](#google-play-android).
 
 ## What EAS covers — and what it doesn't
 
@@ -159,3 +161,140 @@ After `eas submit`, the build appears in TestFlight once Apple finishes processi
 ## Relationship to the asc skills
 
 This repo also has `asc-*` skills (release-flow, submission-health, metadata-sync, shots-pipeline). With the EAS-first workflow, use EAS for build + TestFlight, and reach for `asc` only for the EAS gaps above (screenshots upload, store metadata if you prefer it over EAS Metadata, and the App Store review submission). Don't run both an `eas submit` and an `asc` upload for the same binary.
+
+## Google Play (Android)
+
+Researched December 2026 against the Expo Submit docs, the `eas.json` reference, and the Play Console Help Center. Re-check the policy numbers (target API, testing rules) before relying on them; Google changes them yearly.
+
+### Facts for this app
+
+| Thing | Value |
+| --- | --- |
+| Package name (`applicationId`) | **`app.getcooler.cooler`**. Permanent once the first bundle is uploaded to Play. Matches the Firebase `google-services.json` and the iOS bundle ID `app.getcooler.Cooler`. |
+| Play Console account | Older personal account (created before Nov 13, 2023), so the **12 testers for 14 days closed-test rule does not apply**. |
+| Store artifact | **`.aab`** from the `production` build profile. Google Play rejects `.apk` for new apps. The `release` profile still builds an `.apk` for the GitHub release (sideloading). |
+| Submit profile | `submit.production.android`: `track: internal`, `releaseStatus: draft`. |
+| Submit script | `scripts/submit-android.ts <aab>` wraps `eas submit --platform android --profile production --non-interactive --wait`. Used by both `bun release` and CI. |
+| Signing | EAS manages the upload keystore per package name (`eas credentials --platform android`). Google re-signs with the Play App Signing key, so Play installs and GitHub APK installs can't update each other. |
+| Target API | Play requires **API 36** for new apps and updates since Aug 31, 2026. Expo SDK 57 / RN 0.86 already targets 36. |
+| EAS Metadata | **Does not support Google Play.** `scripts/play-store.ts` pushes the listing instead (see below). |
+| Service accounts | Two different keys, both assigned on EAS. **Play submissions**: `eas-459@coolermobile.iam.gserviceaccount.com` (Cloud project `coolermobile`). **FCM v1 push**: `firebase-adminsdk-fbsvc@cooler-coolify.iam.gserviceaccount.com` (Firebase project `cooler-coolify`). The Firebase key has no Play access, so mixing them up makes `eas submit` fail with a 403. Local copies live in `~/.config/cooler/` (`play-service-account.json`, `fcm-service-account.json`), never in the repo. |
+| Push (FCM) | `google-services.json` is committed through **git-crypt**, at the root (the `android.googleServicesFile` source for prebuild) and in `android/app` (what the committed native project builds with). The Google Services Gradle plugin is applied in `android/`. EAS gets the file after the `eas-build-pre-install` unlock. |
+
+### What's automated on Android, and what isn't
+
+| Step | Tool |
+| --- | --- |
+| Build the `.aab` | `eas build --platform android --profile production` (or `bun release --android --submit`) |
+| Upload to a Play track | `eas submit` via `scripts/submit-android.ts` |
+| Upload keystore | `eas credentials` (EAS generates it on the first build for the package) |
+| Store listing text, contact details, icon, feature graphic, screenshots | `scripts/play-store.ts` from `metadata/android/` (Play Developer Publishing API) |
+| Data safety | Kept in Play Console. `scripts/play-store.ts --data-safety` can push it, but only from a CSV freshly exported from Play Console. |
+| Privacy policy URL, app access, ads, advertising ID, content rating, target audience, category, government/financial/health declarations | ❌ Play Console by hand. **The Publishing API has no endpoint for these.** |
+| Promote internal to production, send for review | ❌ Play Console by hand |
+
+### Store listing as code (`scripts/play-store.ts`)
+
+The Android counterpart of `asc metadata push`. Sources in `metadata/android/`:
+
+- `listing.json`: `defaultLanguage`, `contactEmail`, `contactWebsite`, and per-language `title` (max 30), `shortDescription` (max 80) and `fullDescription` (max 4000). The script checks the limits before sending.
+- `images/`: `icon.png` (512 x 512, rendered from `icon.svg`), `featureGraphic.jpg` (1024 x 500, from `feature-graphic.svg`) and `phoneScreenshots/*.jpg` (sorted by name). The whole folder is git-crypt encrypted, like `screenshots/`.
+- `data-safety.csv` (optional, not present today): the Data safety form, for `--data-safety`. **Start from Play Console > App content > Data safety > Export to CSV**, never from Google's downloadable sample: the sample is missing newer required questions (for example `PSL_SUPPORTED_ACCOUNT_CREATION_METHODS`) and the API rejects it.
+
+```bash
+export GOOGLE_PLAY_SERVICE_ACCOUNT=~/.config/cooler/play-service-account.json
+
+bun scripts/play-store.ts --dry-run          # uploads into a temporary edit, validates it, discards it
+bun scripts/play-store.ts                    # listing and images
+bun scripts/play-store.ts --listing          # or any of --listing, --images, --data-safety (opt-in)
+```
+
+Listing text, details and images are sent in one edit, so a failure leaves Play untouched. Images are replaced, never appended. Data safety has its own endpoint, which applies immediately and has no dry-run mode.
+
+Re-taking screenshots: `android emulator create medium_phone`, `android emulator start medium_phone`, install a release APK, switch to dark mode (`adb shell cmd uimode night yes`), clean the status bar with SystemUI demo mode, start the demo, then `adb exec-out screencap -p`. Convert to JPEG (Play rejects alpha). Coordinate taps are more reliable than `uiautomator dump`, which fails while the demo's live deployment is animating.
+
+### One-time setup (Play Console + Google Cloud)
+
+Steps 1 and 2 are done for this app. They're kept here for reference.
+
+1. **Create the app** in [Play Console](https://play.google.com/console) > **Create app**: name "Cooler for Coolify", default language en-US, App, Free. Accept the declarations.
+2. **Service account key for `eas submit`** ([expo.fyi guide](https://expo.fyi/creating-google-service-account)):
+   1. Google Cloud Console > IAM & Admin > Service Accounts > **Create service account**, then **Manage keys > Create new key > JSON**. Keep the JSON out of git.
+   2. Enable the **Google Play Android Developer API** for that Cloud project.
+   3. Play Console > **Users and permissions > Invite new users** with the service account email. On **App permissions**, pick Cooler and grant: View app information; Edit and delete draft apps; Release to production, exclude devices, and use Play App Signing; Release apps to testing tracks; Manage testing tracks and edit tester lists; Manage store presence.
+   4. Upload it to EAS: `eas credentials --platform android` > profile `production` > Google Service Account > *Manage your Google Service Account Key for Play Store Submissions* > *Set up*. (Or Expo dashboard > Credentials > Android > `app.getcooler.cooler` > Service credentials.) Pick the **Play** key here, not the Firebase one. With the key assigned on EAS, CI needs only `EXPO_TOKEN`, which it already has.
+3. **Dashboard > Set up your app**: all of these must be complete before a release can leave draft. The store listing and contact website come from `scripts/play-store.ts`; the rest, including the contact email and privacy policy URL, was done by hand in Play Console:
+   - **App access**: Cooler needs a Coolify instance and API token, but the built-in demo covers every feature. Say so, and point reviewers at the demo (mirror the iOS review notes).
+   - **Ads**: no ads.
+   - **Content rating**: IARC questionnaire (category Utility/Productivity; no objectionable content).
+   - **Target audience**: 18+ (avoids the Families policy).
+   - **Data safety** (filled in Play Console). Intended answers: collected, never shared, encrypted in transit, deletable in the app: name, email and user ID (optional CoolerCloud account; app functionality and account management), crash logs and diagnostics (self-hosted Sentry, always on; analytics), device IDs (Expo push token, optional; app functionality). The Coolify token stays on device.
+   - **Privacy policy**: `https://getcooler.app/legal/privacy`.
+   - **Government apps, financial features, health**: not applicable.
+   - **App category**: Tools (Play has no "Developer Tools"), plus contact email and website `https://getcooler.app`.
+4. **Main store listing**: pushed by `scripts/play-store.ts`. The rules it was written against, for future edits (no em-dashes):
+   - App name: max 30 chars ("Cooler for Coolify").
+   - Short description: max **80 chars**, no emojis, no "best/#1/free" style claims, no calls to action.
+   - Full description: max 4000 chars. Replace iOS-only wording ("iPhone", "Face ID", "iOS Keychain") with Android equivalents ("Android phone", "biometrics", "Android Keystore").
+   - **App icon**: 512 x 512, 32-bit PNG with alpha, max 1 MB.
+   - **Feature graphic**: 1024 x 500, JPEG or 24-bit PNG (no alpha). Required.
+   - **Phone screenshots**: 2 to 8, PNG/JPEG (no alpha), each side 320 to 3840 px, long side at most 2.3x the short side. For promotion eligibility use at least four 9:16 shots at 1080 x 1920 or more. The iOS set in `screenshots/final/` (1290 x 2796, ratio 2.17) fits the ratio rule but shows iOS chrome; prefer real Android captures.
+
+### Release flow
+
+```bash
+# preflight
+eas whoami
+eas build:list --platform android --limit 5
+
+# android only: builds the apk (GitHub) and aab (Play) locally, submits the aab
+bun release --android --submit
+
+# both platforms, local builds
+bun release --android --ios --submit
+
+# both platforms on EAS cloud via release.yml
+bun release --eas --submit
+```
+
+- `--submit` on Android adds a `production` profile build that outputs `artifacts/Cooler-release-<version>-android.aab`, then runs `scripts/submit-android.ts` on it. The `.aab` is **not** attached to the GitHub release; the `.apk` is.
+- In CI (`release.yml`), the build matrix gets an extra `android aab` target when `submit=true`, and the `submit-android` job uploads it with `eas submit` (auth via `EXPO_TOKEN` and the service account key stored on EAS). iOS submission is the separate `submit-ios` job.
+- **CI dry run**: dispatch `release.yml` with `dry_run=true` (`gh workflow run release.yml --ref <branch> -f platform=android -f submit=true -f dry_run=true`). It typechecks, resolves the version without committing or pushing, runs the real EAS cloud builds, then checks the artifacts (for the `.aab`: bundle structure and `google_app_id`, which proves `google-services.json` was decrypted) instead of submitting. No store upload, metadata push or GitHub release. EAS still consumes a build per target and bumps the remote versionCode.
+- `--push-metadata` only touches App Store Connect; it has no effect on Play.
+- Raw equivalents, without the script:
+  ```bash
+  eas build --platform android --profile production          # remote, or add --local
+  eas submit --platform android --profile production --latest
+  ```
+
+### First upload
+
+- The very first `eas submit` creates the app's first release on the **internal** track. On an app that has never been published, the Play API only accepts **draft** releases, which is why `releaseStatus` is `draft`. After uploading, open Play Console > Test and release > Internal testing, add testers (an email list), and roll out the draft by hand.
+- **Before the first upload, double-check the package name.** After it, `app.getcooler.cooler` is locked forever.
+- When the first EAS build runs for a new package name, EAS generates a fresh upload keystore. Back it up (`eas credentials` > Download).
+
+### Going to production
+
+1. Finish every Dashboard setup task and the store listing.
+2. Test on the internal track (the Pre-launch report runs automatically on uploaded bundles; review its crashes and warnings).
+3. Promote: Test and release > Production > **Create new release** > *Add from library* (pick the tested bundle), or promote the internal release. Set countries/regions.
+4. **Publishing overview > Send changes for review.** First reviews usually take a few days, sometimes up to a week or more.
+5. Once the app is live, switch the submit profile to ship without a manual click, for example `"track": "production", "releaseStatus": "completed"` (or `"inProgress"` with `"rollout": 0.2` for a staged rollout). Leave it on `internal` + `draft` if every release should be promoted by hand.
+
+### Gotchas
+
+- **Package name is permanent.** So is the Play App Signing key once enrolled.
+- **`releaseStatus: completed` fails on a never-published app** ("Only releases with status draft may be created on draft app"). Keep `draft` until the first production release is live.
+- **versionCode** is remote (`appVersionSource: remote`), so every `production` and `release` build bumps it. Play rejects reused versionCodes; if a submit fails with "Version code N has already been used", just rebuild.
+- **`android/` is committed**, so EAS builds it as-is and never runs prebuild. Any native change made through `app.json` (permissions, `googleServicesFile`, plugins) must also be made in `android/`, by hand or by re-running prebuild and committing the result.
+- **Push notifications on Android** go through FCM. The setup is in the facts table above; if `google-services.json` is ever regenerated, update both copies (`firebase apps:sdkconfig ANDROID <appId> --project cooler-coolify`).
+- **Permissions**: `SYSTEM_ALERT_WINDOW` is blocked in release builds (`android.blockedPermissions` plus `tools:node="remove"` in the main manifest); the debug manifest keeps it for the dev menu. `CAMERA` is fine (QR sign-in).
+- **Personal accounts created after Nov 13, 2023** would need 12 opted-in testers for 14 consecutive days plus Android device verification before production. Not the case for this account; note it if the app ever moves to a new account.
+
+### Monitor
+
+```bash
+eas build:list --platform android --limit 5
+eas submit:list --platform android --limit 5
+```
+Report status plainly: "uploaded to the internal track as a draft" is not "live on Google Play".

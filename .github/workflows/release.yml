@@ -23,7 +23,7 @@ on:
           - both
 
       submit:
-        description: Submit iOS to TestFlight (Google Play submission is not configured)
+        description: Submit iOS to TestFlight and Android to Google Play
         required: true
         default: false
         type: boolean
@@ -41,6 +41,14 @@ on:
         required: true
         default: auto
         type: string
+
+      dry_run:
+        description: >-
+          Dry run: build on EAS, but never commit, tag, push, submit to a store
+          or publish a GitHub release
+        required: true
+        default: false
+        type: boolean
 
 concurrency:
   group: cooler-${{ inputs.channel }}-${{ inputs.platform }}
@@ -67,6 +75,7 @@ jobs:
     outputs:
       channel: ${{ steps.metadata.outputs.channel }}
       platforms: ${{ steps.metadata.outputs.platforms }}
+      targets: ${{ steps.metadata.outputs.targets }}
       tag: ${{ steps.metadata.outputs.tag }}
       name: ${{ steps.metadata.outputs.name }}
       version: ${{ steps.metadata.outputs.version }}
@@ -87,6 +96,19 @@ jobs:
       # the version bump is resolved by @danfq/nextver
       - name: Install dependencies
         run: bun install --frozen-lockfile
+
+      # a dry run also checks types, so it fails before spending an eas build
+      - name: Typecheck
+        if: inputs.dry_run
+        run: |
+          set -euo pipefail
+
+          # expo start generates this gitignored file locally, it declares
+          # asset imports such as global.css
+          echo '/// <reference types="expo/types" />' > expo-env.d.ts
+
+          bunx tsc --noEmit
+          rm expo-env.d.ts
 
       - name: Validate release options
         env:
@@ -113,6 +135,7 @@ jobs:
           DISPATCH_CHANNEL: ${{ inputs.channel }}
           DISPATCH_PLATFORM: ${{ inputs.platform }}
           DISPATCH_SUBMIT: ${{ inputs.submit }}
+          DRY_RUN: ${{ inputs.dry_run }}
           REQUESTED_BUMP: ${{ inputs.bump }}
         run: |
           set -euo pipefail
@@ -122,34 +145,70 @@ jobs:
 
           version="$(bun scripts/release.ts --bump-only "${REQUESTED_BUMP:-auto}")"
 
-          if [[ "$platform" == "both" || ( "$platform" == "android" && "$DISPATCH_SUBMIT" == "true" ) ]]; then
-            platforms='["android","ios"]'
+          if [[ "$platform" == "both" ]]; then
+            platform_list=(android ios)
           else
-            platforms="[\"$platform\"]"
+            platform_list=("$platform")
           fi
 
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          platforms="$(printf '%s\n' "${platform_list[@]}" | jq -R . | jq -sc .)"
 
-          git add \
-            package.json \
-            app.json \
-            store.config.json \
-            android/app/build.gradle \
-            ios/Cooler/Info.plist \
-            ios/Cooler.xcodeproj/project.pbxproj
+          # one build per artifact: the installable apk or ipa, plus the app
+          # bundle google play needs when android is submitted
+          targets="[]"
+
+          add_target() {
+            targets="$(
+              jq -c \
+                --arg platform "$1" \
+                --arg profile "$2" \
+                --arg extension "$3" \
+                '. + [{platform: $platform, profile: $profile, extension: $extension}]' \
+                <<< "$targets"
+            )"
+          }
+
+          for target_platform in "${platform_list[@]}"; do
+            if [[ "$target_platform" == "ios" ]]; then
+              if [[ "$channel" == "nightly" ]]; then
+                add_target ios nightly ipa
+              else
+                add_target ios production ipa
+              fi
+            else
+              add_target android "$channel" apk
+
+              if [[ "$DISPATCH_SUBMIT" == "true" ]]; then
+                add_target android production aab
+              fi
+            fi
+          done
 
           if [[ "$channel" == "nightly" ]]; then
-            git commit -m "chore: release nightly v${version}"
             tag="nightly-v${version}"
             name="Cooler nightly v${version}"
             prerelease="true"
           else
-            git commit -m "chore: release v${version}"
             tag="v${version}"
             name="Cooler v${version}"
             prerelease="false"
           fi
+
+          # a dry run builds the checked out commit as is, the bump stays in
+          # this runner and nothing reaches the branch
+          if [[ "$DRY_RUN" == "true" ]]; then
+            git checkout -- .
+            echo "Dry run: resolved v${version}, building $(git rev-parse --short HEAD) without committing or pushing."
+
+            {
+              echo "### Dry run"
+              echo
+              echo "Would release \`${tag}\` for ${platform}. Nothing was committed, pushed, submitted or published."
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
           # The branch can advance between checkout and push — an unrelated
           # merge, or a concurrent release run for the other platform/channel —
@@ -157,6 +216,20 @@ jobs:
           # release commit onto the latest remote tip and retry to close the
           # race window.
           push_attempts=5
+
+          if [[ "$DRY_RUN" != "true" ]]; then
+            git add \
+              package.json \
+              app.json \
+              store.config.json \
+              android/app/build.gradle \
+              ios/Cooler/Info.plist \
+              ios/Cooler.xcodeproj/project.pbxproj
+
+            git commit -m "chore: release ${tag/nightly-v/nightly v}"
+          else
+            push_attempts=0
+          fi
 
           for attempt in $(seq 1 "$push_attempts"); do
             if git push origin "HEAD:${GITHUB_REF_NAME}"; then
@@ -182,6 +255,7 @@ jobs:
           {
             echo "channel=$channel"
             echo "platforms=$platforms"
+            echo "targets=$targets"
             echo "tag=$tag"
             echo "name=$name"
             echo "version=$version"
@@ -190,7 +264,7 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
   build:
-    name: EAS ${{ matrix.platform }} build (${{ needs.prepare.outputs.channel }})
+    name: EAS ${{ matrix.target.platform }} ${{ matrix.target.extension }} build (${{ needs.prepare.outputs.channel }})
     if: github.actor == 'danfq' && github.triggering_actor == 'danfq'
     needs: prepare
     runs-on: ubuntu-latest
@@ -198,7 +272,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        platform: ${{ fromJSON(needs.prepare.outputs.platforms) }}
+        target: ${{ fromJSON(needs.prepare.outputs.targets) }}
 
     steps:
       - name: Check out prepared source
@@ -225,7 +299,9 @@ jobs:
 
       - name: Queue EAS cloud build and download artifact
         env:
-          PLATFORM: ${{ matrix.platform }}
+          PLATFORM: ${{ matrix.target.platform }}
+          PROFILE: ${{ matrix.target.profile }}
+          EXTENSION: ${{ matrix.target.extension }}
           CHANNEL: ${{ needs.prepare.outputs.channel }}
           VERSION: ${{ needs.prepare.outputs.version }}
         run: |
@@ -233,25 +309,12 @@ jobs:
 
           mkdir -p artifacts
 
-          if [[ "$PLATFORM" == "ios" ]]; then
-            extension="ipa"
-
-            if [[ "$CHANNEL" == "nightly" ]]; then
-              profile="nightly"
-            else
-              profile="production"
-            fi
-          else
-            extension="apk"
-            profile="$CHANNEL"
-          fi
-
           for attempt in 1 2; do
-            echo "Queueing EAS ${PLATFORM} build using profile \"${profile}\" (attempt ${attempt}/2)."
+            echo "Queueing EAS ${PLATFORM} build using profile \"${PROFILE}\" (attempt ${attempt}/2)."
 
             if eas build \
               --platform "$PLATFORM" \
-              --profile "$profile" \
+              --profile "$PROFILE" \
               --non-interactive \
               --wait \
               --json > build.json; then
@@ -280,7 +343,7 @@ jobs:
             ' build.json
           )"
 
-          output="artifacts/Cooler-${CHANNEL}-${VERSION}-${PLATFORM}.${extension}"
+          output="artifacts/Cooler-${CHANNEL}-${VERSION}-${PLATFORM}.${EXTENSION}"
 
           echo "EAS build ID: ${build_id}"
           echo "Downloading build artifact to ${output}"
@@ -295,18 +358,19 @@ jobs:
       - name: Upload build artifact
         uses: actions/upload-artifact@v4
         with:
-          name: cooler-${{ needs.prepare.outputs.channel }}-${{ matrix.platform }}
+          name: cooler-${{ needs.prepare.outputs.channel }}-${{ matrix.target.platform }}-${{ matrix.target.extension }}
           path: artifacts/*
           if-no-files-found: error
           retention-days: 7
 
-  submit:
+  submit-ios:
     name: Submit iOS build to TestFlight
     if: >-
       github.actor == 'danfq' &&
       github.triggering_actor == 'danfq' &&
       inputs.submit &&
-      inputs.channel == 'release'
+      inputs.channel == 'release' &&
+      contains(fromJSON(needs.prepare.outputs.platforms), 'ios')
     needs:
       - prepare
       - build
@@ -321,7 +385,7 @@ jobs:
       - name: Download iOS build artifact
         uses: actions/download-artifact@v4
         with:
-          name: cooler-${{ needs.prepare.outputs.channel }}-ios
+          name: cooler-${{ needs.prepare.outputs.channel }}-ios-ipa
           path: artifacts
 
       - name: Set up Bun
@@ -337,13 +401,13 @@ jobs:
 
       - name: Submit build
         env:
-          PLATFORM: ${{ inputs.platform }}
           # app store connect api key, the same auth asc uses locally
           ASC_BYPASS_KEYCHAIN: "1"
           ASC_NO_UPDATE: "1"
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
           ASC_PRIVATE_KEY_B64: ${{ secrets.ASC_PRIVATE_KEY_B64 }}
+          DRY_RUN: ${{ inputs.dry_run }}
         run: |
           set -euo pipefail
 
@@ -354,19 +418,125 @@ jobs:
             exit 1
           fi
 
+          # asc's own --dry-run still reserves an upload, so a dry run stops here
+          if [[ "$DRY_RUN" == "true" ]]; then
+            # no grep -q, an early exit would sigpipe unzip and fail under pipefail
+            unzip -l "$artifact" | grep 'Payload/.*\.app/Info.plist' > /dev/null || {
+              echo "${artifact} has no app payload." >&2
+              exit 1
+            }
+
+            message="Dry run: ${artifact} ($(du -h "$artifact" | cut -f1)) would be submitted to TestFlight."
+            echo "$message"
+            echo "### App Store submission" >> "$GITHUB_STEP_SUMMARY"
+            echo >> "$GITHUB_STEP_SUMMARY"
+            echo "$message" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
           echo "Submitting ${artifact} to TestFlight."
 
           # the shared submit step, the same one local releases run
           bun scripts/submit-ios.ts "$artifact"
 
-          if [[ "$PLATFORM" == "android" || "$PLATFORM" == "both" ]]; then
-            message="The iOS app was submitted to TestFlight. The Android app was not submitted to Google Play because a Google Play Developer account is not configured."
-          else
-            message="The iOS app was submitted to TestFlight."
-          fi
+          message="The iOS app was submitted to TestFlight."
 
           echo "$message"
-          echo "### App store submission" >> "$GITHUB_STEP_SUMMARY"
+          echo "### App Store submission" >> "$GITHUB_STEP_SUMMARY"
+          echo >> "$GITHUB_STEP_SUMMARY"
+          echo "$message" >> "$GITHUB_STEP_SUMMARY"
+
+  submit-android:
+    name: Submit Android bundle to Google Play
+    if: >-
+      github.actor == 'danfq' &&
+      github.triggering_actor == 'danfq' &&
+      inputs.submit &&
+      inputs.channel == 'release' &&
+      contains(fromJSON(needs.prepare.outputs.platforms), 'android')
+    needs:
+      - prepare
+      - build
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out prepared source
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+
+      - name: Download Android app bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: cooler-${{ needs.prepare.outputs.channel }}-android-aab
+          path: artifacts
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      # eas submit uses the google service account key assigned to the app on expo
+      - name: Set up Expo and EAS
+        uses: expo/expo-github-action@v8
+        with:
+          eas-version: latest
+          token: ${{ secrets.EXPO_TOKEN }}
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Submit bundle
+        env:
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          set -euo pipefail
+
+          artifact="$(find artifacts -type f -name '*.aab' -print -quit)"
+
+          if [[ -z "$artifact" ]]; then
+            echo "No Android app bundle was downloaded." >&2
+            exit 1
+          fi
+
+          # eas submit has no dry run, so check the bundle and stop
+          if [[ "$DRY_RUN" == "true" ]]; then
+            entries="$(unzip -l "$artifact")"
+
+            for entry in BundleConfig.pb base/manifest/AndroidManifest.xml base/resources.pb; do
+              if ! grep -q "$entry" <<< "$entries"; then
+                echo "${artifact} is missing ${entry}." >&2
+                exit 1
+              fi
+            done
+
+            # the google services plugin only writes this when google-services.json
+            # was decrypted and processed, which is what push needs
+            # no grep -q, an early exit would sigpipe unzip and fail under pipefail
+            if ! unzip -p "$artifact" base/resources.pb | grep -a google_app_id > /dev/null; then
+              echo "${artifact} has no google_app_id, firebase was not configured." >&2
+              exit 1
+            fi
+
+            track="$(jq -r '.submit.production.android.track' eas.json)"
+            message="Dry run: ${artifact} ($(du -h "$artifact" | cut -f1)) would be submitted to the Google Play ${track} track."
+            echo "$message"
+            echo "### Google Play submission" >> "$GITHUB_STEP_SUMMARY"
+            echo >> "$GITHUB_STEP_SUMMARY"
+            echo "$message" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          echo "Submitting ${artifact} to Google Play."
+
+          # the shared submit step, the same one local releases run
+          bun scripts/submit-android.ts "$artifact"
+
+          track="$(jq -r '.submit.production.android.track' eas.json)"
+          message="The Android app was submitted to the Google Play ${track} track."
+
+          echo "$message"
+          echo "### Google Play submission" >> "$GITHUB_STEP_SUMMARY"
           echo >> "$GITHUB_STEP_SUMMARY"
           echo "$message" >> "$GITHUB_STEP_SUMMARY"
 
@@ -377,10 +547,11 @@ jobs:
       github.triggering_actor == 'danfq' &&
       inputs.submit &&
       inputs.push_metadata &&
+      !inputs.dry_run &&
       inputs.channel == 'release'
     needs:
       - prepare
-      - submit
+      - submit-ios
     runs-on: ubuntu-latest
 
     steps:
@@ -425,7 +596,7 @@ jobs:
 
   release:
     name: Publish GitHub Release
-    if: github.actor == 'danfq' && github.triggering_actor == 'danfq'
+    if: github.actor == 'danfq' && github.triggering_actor == 'danfq' && !inputs.dry_run
     needs:
       - prepare
       - build
@@ -444,6 +615,10 @@ jobs:
           pattern: cooler-${{ needs.prepare.outputs.channel }}-*
           path: artifacts
           merge-multiple: true
+
+      # app bundles only go to google play, the release keeps installable files
+      - name: Drop store-only app bundles
+        run: rm -f artifacts/*.aab
 
       - name: Write release notes
         env:
