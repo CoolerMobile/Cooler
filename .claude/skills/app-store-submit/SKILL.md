@@ -223,17 +223,17 @@ Steps 1 and 2 are done for this app. They're kept here for reference.
    1. Google Cloud Console > IAM & Admin > Service Accounts > **Create service account**, then **Manage keys > Create new key > JSON**. Keep the JSON out of git.
    2. Enable the **Google Play Android Developer API** for that Cloud project.
    3. Play Console > **Users and permissions > Invite new users** with the service account email. On **App permissions**, pick Cooler and grant: View app information; Edit and delete draft apps; Release to production, exclude devices, and use Play App Signing; Release apps to testing tracks; Manage testing tracks and edit tester lists; Manage store presence.
-   4. Upload it to EAS: `eas credentials --platform android` > profile `production` > Google Service Account > *Manage your Google Service Account Key for Play Store Submissions* > *Set up*. (Or Expo dashboard > Credentials > Android > `app.getcooler.cooler` > Service credentials.) Pick the **Play** key here, not the Firebase one. With the key assigned on EAS, CI needs only `EXPO_TOKEN`, which it already has.
-3. **Dashboard > Set up your app**: all of these must be complete before a release can leave draft. The store listing comes from `supply`; the rest, including the contact details and privacy policy URL, was done by hand in Play Console:
+   4. Upload it to EAS: `eas credentials --platform android` > profile `production` > Google Service Account > *Manage your Google Service Account Key for Play Store Submissions* > *Set up*. (Or Expo dashboard > Credentials > Android > `app.getcooler.cooler` > Service credentials.) With the key assigned on EAS, CI needs only `EXPO_TOKEN`, which it already has.
+3. **Dashboard > Set up your app**: all of these must be complete before a release can leave draft:
    - **App access**: Cooler needs a Coolify instance and API token, but the built-in demo covers every feature. Say so, and point reviewers at the demo (mirror the iOS review notes).
    - **Ads**: no ads.
    - **Content rating**: IARC questionnaire (category Utility/Productivity; no objectionable content).
    - **Target audience**: 18+ (avoids the Families policy).
-   - **Data safety** (filled in Play Console). Intended answers: collected, never shared, encrypted in transit, deletable in the app: name, email and user ID (optional CoolerCloud account; app functionality and account management), crash logs and diagnostics (self-hosted Sentry, always on; analytics), device IDs (Expo push token, optional; app functionality). The Coolify token stays on device.
+   - **Data safety**: mirror `metadata/app-privacy.json` (the iOS privacy labels). Account for Sentry crash reports and CoolerCloud / CoolerBridge push data; the Coolify token stays on device.
    - **Privacy policy**: `https://getcooler.app/legal/privacy`.
    - **Government apps, financial features, health**: not applicable.
    - **App category**: Tools (Play has no "Developer Tools"), plus contact email and website `https://getcooler.app`.
-4. **Main store listing**: pushed by `supply` from `metadata/android/`. The rules it was written against, for future edits (no em-dashes):
+4. **Main store listing** (Grow users > Store presence > Main store listing). Reuse the copy from `store.config.json`, adapted, no em-dashes:
    - App name: max 30 chars ("Cooler for Coolify").
    - Short description: max **80 chars**, no emojis, no "best/#1/free" style claims, no calls to action.
    - Full description: max 4000 chars. Replace iOS-only wording ("iPhone", "Face ID", "iOS Keychain") with Android equivalents ("Android phone", "biometrics", "Android Keystore").
@@ -249,23 +249,18 @@ eas whoami
 eas build:list --platform android --limit 5
 
 # android only: builds the apk (GitHub) and aab (Play) locally, submits the aab
-bun release --android
+bun release --android --submit
 
 # both platforms, local builds
-bun release --android --ios
+bun release --android --ios --submit
 
 # both platforms on EAS cloud via release.yml
-bun release --eas
+bun release --eas --submit
 ```
 
-- An Android release adds a `production` profile build that outputs `artifacts/Cooler-release-<version>-android.aab`, then runs `scripts/submit-android.ts` on it. The `.aab` is **not** attached to the GitHub release; the `.apk` is.
-- In CI (`release.yml`), the build matrix gets an extra `android aab` target when `submit=true`, and the `submit-android` job runs `scripts/submit-android.ts`. With the `GOOGLE_PLAY_SERVICE_ACCOUNT_JSON` repo secret it installs fastlane and uploads through `supply` with release notes; without it, it uses `eas submit` (auth via `EXPO_TOKEN` and the key stored on EAS) and the release has no notes. iOS submission is the separate `submit-ios` job.
-- **CI dry run**: dispatch `release.yml` with `dry_run=true` (`gh workflow run release.yml --ref <branch> -f platform=android -f submit=true -f dry_run=true`). It typechecks, resolves the version without committing or pushing, runs the real EAS cloud builds, then checks the artifacts (for the `.aab`: bundle structure and `google_app_id`, which proves `google-services.json` was decrypted) instead of submitting. No store upload, metadata push or GitHub release. EAS still consumes a build per target and bumps the remote versionCode.
-- **`--review`** (needs `--push-metadata`, local builds only) sends the release to every testing track and to store review once all uploads and listing pushes are done, Android first:
-  - **Android** (`bun scripts/play.ts promote`): the release the upload put on **internal** (rolled out, with notes) is promoted to **production** with `supply --track_promote_to`, notes included; the commit sends it for review. While the app has never been published, Play only accepts drafts: upload and promote fall back to drafts and print the Console steps (roll out internal, set production countries, roll out production, Publishing overview > Send changes for review). Later releases need none of that.
-  - **iOS** (`scripts/review-ios.ts`): waits for processing (up to 60 minutes), adds the build to every TestFlight group without access to all builds (today **Public**, the internal **Team (Expo)** group gets every build on its own) and submits it for Beta App Review with the What's New as What to Test, then `asc validate` and `asc review submit` on the version `eas metadata:push` just created. `automaticRelease` in `store.config.json` releases it once approved.
-  - Both take `--dry-run`. `release-ci-store` does not support `--review` yet.
-- `--push-metadata` with Android submitted also pushes the Play listing: local releases send it with the bundle (`submit-android.ts --listing`); with `--eas` it is pushed from your machine at dispatch (`play.ts listing`, only warns if Play has no release yet), because CI has no Play key. `bun scripts/play.ts check` (fastlane, key, listing limits) runs before anything is built. The key defaults to `~/.config/cooler/play-service-account.json` (override with `GOOGLE_PLAY_SERVICE_ACCOUNT`, or `GOOGLE_PLAY_SERVICE_ACCOUNT_JSON` in CI).
+- `--submit` on Android adds a `production` profile build that outputs `artifacts/Cooler-release-<version>-android.aab`, then runs `scripts/submit-android.ts` on it. The `.aab` is **not** attached to the GitHub release; the `.apk` is.
+- In CI (`release.yml`), the build matrix gets an extra `android aab` target when `submit=true`, and the `submit-android` job uploads it with `eas submit` (auth via `EXPO_TOKEN` and the service account key stored on EAS). iOS submission is the separate `submit-ios` job.
+- `--push-metadata` only touches App Store Connect; it has no effect on Play.
 - Raw equivalents, without the script:
   ```bash
   eas build --platform android --profile production          # remote, or add --local
@@ -291,9 +286,8 @@ bun release --eas
 - **Package name is permanent.** So is the Play App Signing key once enrolled.
 - **`releaseStatus: completed` fails on a never-published app** ("Only releases with status draft may be created on draft app"). Keep `draft` until the first production release is live.
 - **versionCode** is remote (`appVersionSource: remote`), so every `production` and `release` build bumps it. Play rejects reused versionCodes; if a submit fails with "Version code N has already been used", just rebuild.
-- **`android/` is committed**, so EAS builds it as-is and never runs prebuild. Any native change made through `app.json` (permissions, `googleServicesFile`, plugins) must also be made in `android/`, by hand or by re-running prebuild and committing the result.
-- **Push notifications on Android** go through FCM. The setup is in the facts table above; if `google-services.json` is ever regenerated, update both copies (`firebase apps:sdkconfig ANDROID <appId> --project cooler-coolify`).
-- **Permissions**: `SYSTEM_ALERT_WINDOW` is blocked in release builds (`android.blockedPermissions` plus `tools:node="remove"` in the main manifest); the debug manifest keeps it for the dev menu. `CAMERA` is fine (QR sign-in).
+- **Push notifications on Android** need FCM: `google-services.json` (registered for `app.getcooler.cooler`) is gitignored and not wired into the build yet (`android.googleServicesFile` in `app.json` plus an FCM v1 key in `eas credentials`). Without it, Android builds can't get push tokens. Separate from store submission, but check it before calling the Android app done.
+- **Permissions Play may question**: `SYSTEM_ALERT_WINDOW` is in the merged manifest by default from Expo. It isn't a restricted permission, but if Cooler doesn't need it, add it to `android.blockedPermissions` in `app.json`. `CAMERA` is fine (QR sign-in).
 - **Personal accounts created after Nov 13, 2023** would need 12 opted-in testers for 14 consecutive days plus Android device verification before production. Not the case for this account; note it if the app ever moves to a new account.
 
 ### Monitor
