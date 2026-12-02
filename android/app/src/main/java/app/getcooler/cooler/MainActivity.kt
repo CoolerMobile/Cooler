@@ -1,4 +1,4 @@
-package dev.danfq.cooler
+package app.getcooler.cooler
 import expo.modules.splashscreen.SplashScreenManager
 
 import android.os.Build
