@@ -100,7 +100,15 @@ jobs:
       # a dry run also checks types, so it fails before spending an eas build
       - name: Typecheck
         if: inputs.dry_run
-        run: bunx tsc --noEmit
+        run: |
+          set -euo pipefail
+
+          # expo start generates this gitignored file locally, it declares
+          # asset imports such as global.css
+          echo '/// <reference types="expo/types" />' > expo-env.d.ts
+
+          bunx tsc --noEmit
+          rm expo-env.d.ts
 
       - name: Validate release options
         env:
