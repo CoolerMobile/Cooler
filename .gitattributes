@@ -1,2 +1,5 @@
 .env filter=git-crypt diff=git-crypt
 screenshots/** filter=git-crypt diff=git-crypt
+/google-services.json filter=git-crypt diff=git-crypt
+android/app/google-services.json filter=git-crypt diff=git-crypt
+metadata/android/images/** filter=git-crypt diff=git-crypt
