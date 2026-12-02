@@ -190,7 +190,7 @@ Researched December 2026 against the Expo Submit docs, the `eas.json` reference,
 | Upload keystore | `eas credentials` (EAS generates it on the first build for the package) |
 | Store listing text, contact details, icon, feature graphic, screenshots | `scripts/play-store.ts` from `metadata/android/` (Play Developer Publishing API) |
 | Data safety | `scripts/play-store.ts --data-safety` from `metadata/android/data-safety.csv` |
-| App access, ads, content rating, target audience, category, government/financial/health declarations | ❌ Play Console by hand. **The Publishing API has no endpoint for these.** |
+| Privacy policy URL, app access, ads, advertising ID, content rating, target audience, category, government/financial/health declarations | ❌ Play Console by hand. **The Publishing API has no endpoint for these.** |
 | Promote internal to production, send for review | ❌ Play Console by hand |
 
 ### Store listing as code (`scripts/play-store.ts`)
@@ -223,7 +223,7 @@ Steps 1 and 2 are done for this app. They're kept here for reference.
    2. Enable the **Google Play Android Developer API** for that Cloud project.
    3. Play Console > **Users and permissions > Invite new users** with the service account email. On **App permissions**, pick Cooler and grant: View app information; Edit and delete draft apps; Release to production, exclude devices, and use Play App Signing; Release apps to testing tracks; Manage testing tracks and edit tester lists; Manage store presence.
    4. Upload it to EAS: `eas credentials --platform android` > profile `production` > Google Service Account > *Manage your Google Service Account Key for Play Store Submissions* > *Set up*. (Or Expo dashboard > Credentials > Android > `app.getcooler.cooler` > Service credentials.) Pick the **Play** key here, not the Firebase one. With the key assigned on EAS, CI needs only `EXPO_TOKEN`, which it already has.
-3. **Dashboard > Set up your app**: all of these must be complete before a release can leave draft. Privacy policy, Data safety, contact details and the store listing come from `scripts/play-store.ts`; the rest is by hand:
+3. **Dashboard > Set up your app**: all of these must be complete before a release can leave draft. Data safety, contact details and the store listing come from `scripts/play-store.ts`; the rest, including the privacy policy URL, is by hand:
    - **App access**: Cooler needs a Coolify instance and API token, but the built-in demo covers every feature. Say so, and point reviewers at the demo (mirror the iOS review notes).
    - **Ads**: no ads.
    - **Content rating**: IARC questionnaire (category Utility/Productivity; no objectionable content).
