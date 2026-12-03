@@ -285,18 +285,19 @@ export const upload = async (aab: string, options: { listing?: boolean; dryRun?:
  * @returns {Promise<ReleaseStatus>} the status the promoted release got
  */
 export const promote = async (to = "production", options: { dryRun?: boolean } = {}): Promise<ReleaseStatus> => {
-  // the internal release is rolled out, or a draft on a never published app
-  const attempt = (status: ReleaseStatus) =>
+  // from: the status of the internal release to pick (rolled out, or a draft
+  // when the upload fell back); to: the status the promoted release gets
+  const attempt = (from: ReleaseStatus, to_: ReleaseStatus) =>
     supply(
       [
         "--track",
         "internal",
         "--release_status",
-        status,
+        from,
         "--track_promote_to",
         to,
         "--track_promote_release_status",
-        status,
+        to_,
         "--skip_upload_changelogs",
         "true",
         ...skipListing,
@@ -304,17 +305,23 @@ export const promote = async (to = "production", options: { dryRun?: boolean } =
       Boolean(options.dryRun)
     )
 
-  try {
-    await attempt("completed")
-    return "completed"
-  } catch (error) {
-    // a draft internal release doesn't match the completed filter either
-    const noCompleted = error instanceof PlayError && /doesn't have any releases/i.test(error.message)
-    if (!draftOnly(error) && !noCompleted) throw error
-    console.log("Google Play only accepts drafts until the app is published, promoting the draft.")
-    await attempt("draft")
-    return "draft"
+  const noRelease = (error: unknown) => error instanceof PlayError && /doesn't have any releases/i.test(error.message)
+
+  for (const from of ["completed", "draft"] as const) {
+    try {
+      await attempt(from, "completed")
+      return "completed"
+    } catch (error) {
+      // no internal release with this status, try the other one
+      if (noRelease(error)) continue
+      if (!draftOnly(error)) throw error
+      // a never published app takes the promotion only as a draft
+      console.log("Google Play only accepts drafts until the app is published, promoting as a draft.")
+      await attempt(from, "draft")
+      return "draft"
+    }
   }
+  throw new PlayError("No release on the internal track to promote. Upload one first with scripts/submit-android.ts.")
 }
 
 /**
