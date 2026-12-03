@@ -44,8 +44,7 @@ const usage = [
   "Options:",
   "  --android     Build only for Android",
   "  --ios         Build only for iOS",
-  "  --submit      Submit iOS to TestFlight and Android to Google Play",
-  "  --nightly     Create a nightly/internal build",
+  "  --nightly     Create a nightly/internal build (never submitted to a store)",
   "  --eas           Dispatch the existing EAS GitHub workflow (both platforms unless --android or --ios)",
   "  --local         Build locally (the default)",
   "  --bump-only     Only update app and native versions, then print the new version",
@@ -54,24 +53,27 @@ const usage = [
   "  --review        Also send the release to every testing track and to store review:",
   "                  every TestFlight group (with beta app review) and App Store review",
   "                  for iOS, internal testing and production for Android. Needs",
-  "                  --submit and --push-metadata; local builds only",
+  "                  --push-metadata; local builds only",
   "",
   "Every build first checks that the working tree is clean and in step with origin,",
   "offering to push unpushed commits (or fast-forward a branch that is behind).",
   "Set PREFLIGHT_YES=1 to accept those offers without a prompt.",
   "",
-  "Release notes go with every store submission (--submit): the \"What's New\" is shown",
+  "Every release is submitted: iOS to TestFlight, Android to the Google Play track set in",
+  "eas.json. Only --nightly builds stay out of the stores. (--submit is still accepted.)",
+  "",
+  "Release notes go with every store submission: the \"What's New\" is shown",
   "for review and must be confirmed before building, then becomes the TestFlight What to",
   "Test, the Google Play release notes and, with --push-metadata, the App Store What's",
   "New. It reuses releaseNotes from store.config.json if edited since the last release,",
   "else drafts them from commits. Set WHATS_NEW_YES=1 to skip the prompt (non-interactive).",
   "",
-  "Store listings are pushed only on demand: add --push-metadata to a store submission.",
+  "Store listings are pushed only on demand: add --push-metadata.",
   "For Android, the Google Play listing (scripts/play-store.ts) is validated with a dry",
   "run before building and pushed after the bundle is submitted. With --eas it is",
   "pushed from this machine at dispatch, since CI has no Play key.",
   "",
-  "An Android store submission also builds an app bundle (.aab) with the production",
+  "An Android release also builds an app bundle (.aab) with the production",
   "profile and uploads it to the Google Play track set in eas.json. The installable",
   ".apk is still attached to the GitHub release.",
   "",
@@ -80,17 +82,14 @@ const usage = [
   "  bun release patch",
   "  bun release --nightly",
   "  bun release --ios",
-  "  bun release --ios --submit",
-  "  bun release --ios --submit --push-metadata",
-  "  bun release --android --submit",
+  "  bun release --ios --push-metadata",
+  "  bun release --android",
   "  bun release --android --ios",
-  "  bun release --android --ios --submit",
-  "  bun release --android --ios --submit --push-metadata",
-  "  bun release --android --ios --submit --push-metadata --review",
+  "  bun release --android --ios --push-metadata",
+  "  bun release --android --ios --push-metadata --review",
   "  bun release --eas",
-  "  bun release --eas --submit",
-  "  bun release --eas --ios --submit",
-  "  bun release --local --submit",
+  "  bun release --eas --ios",
+  "  bun release --local",
   "  bun release --ios --nightly",
 ].join("\n")
 
@@ -100,9 +99,12 @@ const useEas = args.includes("--eas")
 const ios = args.includes("--ios")
 const android = args.includes("--android")
 const useLocal = args.includes("--local")
-const submit = args.includes("--submit")
 const nightly = args.includes("--nightly")
 const bumpOnly = args.includes("--bump-only")
+
+// triggering a release implies submitting it, only nightlies stay out of the
+// stores; --submit is still accepted so older commands keep working
+const submit = !nightly && !bumpOnly
 const pushMetadata = args.includes("--push-metadata")
 const review = args.includes("--review")
 
@@ -138,7 +140,7 @@ if (useEas && useLocal) {
   throw new Error("--eas cannot be combined with --local.\n\n" + usage)
 }
 
-if (submit && nightly) {
+if (args.includes("--submit") && nightly) {
   throw new Error(
     "--submit cannot be used with --nightly because nightly builds are not submitted to app stores.\n\n" +
       usage
@@ -149,16 +151,13 @@ if (pushMetadata && bumpOnly) {
   throw new Error("--push-metadata cannot be combined with --bump-only.\n\n" + usage)
 }
 
-if (pushMetadata && !submit) {
-  throw new Error(
-    "--push-metadata only applies to a store submission; add --submit (store metadata pushes alongside each store submission).\n\n" +
-      usage
-  )
+if (pushMetadata && nightly) {
+  throw new Error("--push-metadata cannot be combined with --nightly; nightly builds are not submitted.\n\n" + usage)
 }
 
 // store review needs the store version and its what's new, which --push-metadata writes
 if (review && !(submit && pushMetadata)) {
-  throw new Error("--review needs --submit and --push-metadata.\n\n" + usage)
+  throw new Error("--review needs --push-metadata and cannot be combined with --nightly or --bump-only.\n\n" + usage)
 }
 
 if (review && useEas) {
@@ -799,7 +798,7 @@ if (submit && iosArtifact) {
   } else {
     console.log(
       "Store metadata (listing + What's New) was not pushed. Push it on demand with " +
-        "`bun release --ios --submit --push-metadata`, or directly with `eas metadata:push` " +
+        "`bun release --ios --push-metadata`, or directly with `eas metadata:push` " +
         "after reviewing store.config.json (`eas metadata:lint`)."
     )
   }
@@ -818,7 +817,7 @@ if (submit && androidBundle) {
   } else {
     console.log(
       "The Google Play listing was not pushed. Push it on demand with " +
-        "`bun release --android --submit --push-metadata`, or directly with `bun scripts/play-store.ts`."
+        "`bun release --android --push-metadata`, or directly with `bun scripts/play-store.ts`."
     )
   }
 }

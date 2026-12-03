@@ -21,7 +21,7 @@ release *args:
 release-store *args:
     bun run release:store {{args}}
 
-# Build remotely in CI (EAS GitHub workflow), both platforms unless --android or --ios, submit to TestFlight.
+# Build remotely in CI (EAS GitHub workflow), both platforms unless --android or --ios, submit to TestFlight and Google Play.
 release-ci *args:
     bun run release:eas {{args}}
 
