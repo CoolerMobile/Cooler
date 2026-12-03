@@ -90,7 +90,7 @@ Notes from `scripts/release.ts`:
 - **The What's New review runs on your machine for both paths.** `--eas … --push-metadata` shows the notes and waits for `y/N` locally, commits the approved `store.config.json`, then dispatches; CI's `metadata` job pushes that committed file (no CI prompt). So you always see and approve the copy before it goes live, whether the build is local or remote.
 - **Store metadata pushes only on demand.** A plain `--ios` builds and ships to TestFlight but does **not** touch the live App Store listing; it just prints how to push. To also sync the listing + What's New, add **`--push-metadata`**.
 - **Every release is a store submission.** `bun release` (and every `just release*` recipe) submits iOS to TestFlight and Android to the Google Play track in `eas.json` without any flag; only `--nightly` builds stay out of the stores. `--submit` is still accepted as a no-op, and the `release.yml` dispatch defaults `submit` to true (ignored for nightly).
-- **Release notes are always on, for every release (local and `--eas`, no flag):** the script generates (or reuses) the "What's New", **prints it in the terminal, and requires a `y/N` confirmation** before it does anything outward-facing. The same text becomes the TestFlight **What to Test** (`submit-ios.ts`, every upload), the Google Play **release notes** (`submit-android.ts` adds them after `eas submit` through `play-release.ts --notes-only`, keeping the release status; 500 chars max) and, with `--push-metadata`, the App Store What's New. It reuses `store.config.json` → `releaseNotes` only if they were **edited since the last release** (e.g. notes you polished via this skill); the release commit keeps the previous release's notes, so unchanged ones are treated as stale and redrafted from commits with `whats-new.sh`. The draft only takes **user-facing** `feat`/`fix`/`perf` changes: commits touching app code (`src/`, `assets/`, `android/`, `ios/`, `plugins/`, `app.json`), squash merges through the `* type(scope): …` lines in their body, and never tooling scopes (`release`, `ci`, `skills`, `docs`, `scripts`, …). The GitHub release notes keep the full commit list. Drafts are still commit subjects, so for real store copy write `releaseNotes` by hand (or via this skill) before releasing; the notes go to **both** stores, so keep them platform-neutral (Apple rejects metadata mentioning other platforms, guideline 2.3.10). `WHATS_NEW_YES=1` skips the prompt for non-interactive runs. No em-dashes are ever emitted. In CI, Play release notes need the `GOOGLE_PLAY_SERVICE_ACCOUNT_JSON` repo secret (the Play key JSON); without it the upload still goes through and the notes step only warns.
+- **Release notes are always on, for every release (local and `--eas`, no flag):** the script generates (or reuses) the "What's New", **prints it in the terminal, and requires a `y/N` confirmation** before it does anything outward-facing. The same text becomes the TestFlight **What to Test** (`submit-ios.ts`, every upload), the Google Play **release notes** (`submit-android.ts` uploads them with the bundle as the `supply` changelog; 500 chars max) and, with `--push-metadata`, the App Store What's New. It reuses `store.config.json` → `releaseNotes` only if they were **edited since the last release** (e.g. notes you polished via this skill); the release commit keeps the previous release's notes, so unchanged ones are treated as stale and redrafted from commits with `whats-new.sh`. The draft only takes **user-facing** `feat`/`fix`/`perf` changes: commits touching app code (`src/`, `assets/`, `android/`, `ios/`, `plugins/`, `app.json`), squash merges through the `* type(scope): …` lines in their body, and never tooling scopes (`release`, `ci`, `skills`, `docs`, `scripts`, …). The GitHub release notes keep the full commit list. Drafts are still commit subjects, so for real store copy write `releaseNotes` by hand (or via this skill) before releasing; the notes go to **both** stores, so keep them platform-neutral (Apple rejects metadata mentioning other platforms, guideline 2.3.10). `WHATS_NEW_YES=1` skips the prompt for non-interactive runs. No em-dashes are ever emitted. In CI, Play release notes need the `GOOGLE_PLAY_SERVICE_ACCOUNT_JSON` repo secret (the Play key JSON); without it CI falls back to `eas submit`, so the upload still goes through, without notes.
   - **Local** (`--ios --push-metadata`): confirm → build → submit → `eas metadata:push`.
   - **Remote** (`--eas --ios --push-metadata`): the review+confirm happens **on your machine first**; on approval the script commits `store.config.json` and pushes, then dispatches `release.yml` with `push_metadata=true`. The workflow's `metadata` job (after submit) runs `eas metadata:push` on that committed file, so CI publishes exactly the notes you reviewed. No prompt runs in CI.
 
@@ -174,11 +174,11 @@ Researched December 2026 against the Expo Submit docs, the `eas.json` reference,
 | Package name (`applicationId`) | **`app.getcooler.cooler`**. Permanent once the first bundle is uploaded to Play. Matches the Firebase `google-services.json` and the iOS bundle ID `app.getcooler.Cooler`. |
 | Play Console account | Older personal account (created before Nov 13, 2023), so the **12 testers for 14 days closed-test rule does not apply**. |
 | Store artifact | **`.aab`** from the `production` build profile. Google Play rejects `.apk` for new apps. The `release` profile still builds an `.apk` for the GitHub release (sideloading). |
-| Submit profile | `submit.production.android`: `track: internal`, `releaseStatus: draft`. |
-| Submit script | `scripts/submit-android.ts <aab>` wraps `eas submit --platform android --profile production --non-interactive --wait`. Used by both `bun release` and CI. |
+| Play tooling | **fastlane `supply`**, wrapped by `scripts/play.ts` (`check`, `upload`, `promote`, `listing`, each with `--dry-run` = `--validate_only`). Needs `fastlane` (`brew install fastlane`) and the Play key. |
+| Submit script | `scripts/submit-android.ts <aab> [--listing]`: uploads to **internal testing** through `supply` with the release notes (rolled out, or a draft while the app was never published), plus the listing and images with `--listing`. Without a Play key or fastlane (CI without the secret) it falls back to `eas submit` (`submit.production.android`: `track: internal`, `releaseStatus: draft`), without notes or listing. Used by both `bun release` and CI. |
 | Signing | EAS manages the upload keystore per package name (`eas credentials --platform android`). Google re-signs with the Play App Signing key, so Play installs and GitHub APK installs can't update each other. |
 | Target API | Play requires **API 36** for new apps and updates since Aug 31, 2026. Expo SDK 57 / RN 0.86 already targets 36. |
-| EAS Metadata | **Does not support Google Play.** `scripts/play-store.ts` pushes the listing instead (see below). |
+| EAS Metadata | **Does not support Google Play.** fastlane `supply` pushes the listing instead (see below). |
 | Service accounts | Two different keys, both assigned on EAS. **Play submissions**: `eas-459@coolermobile.iam.gserviceaccount.com` (Cloud project `coolermobile`). **FCM v1 push**: `firebase-adminsdk-fbsvc@cooler-coolify.iam.gserviceaccount.com` (Firebase project `cooler-coolify`). The Firebase key has no Play access, so mixing them up makes `eas submit` fail with a 403. Local copies live in `~/.config/cooler/` (`play-service-account.json`, `fcm-service-account.json`), never in the repo. |
 | Push (FCM) | `google-services.json` is committed through **git-crypt**, at the root (the `android.googleServicesFile` source for prebuild) and in `android/app` (what the committed native project builds with). The Google Services Gradle plugin is applied in `android/`. EAS gets the file after the `eas-build-pre-install` unlock. |
 
@@ -187,30 +187,30 @@ Researched December 2026 against the Expo Submit docs, the `eas.json` reference,
 | Step | Tool |
 | --- | --- |
 | Build the `.aab` | `eas build --platform android --profile production` (or `bun release --android`) |
-| Upload to a Play track | `eas submit` via `scripts/submit-android.ts` |
+| Upload to internal testing, with release notes | `supply` via `scripts/submit-android.ts` (`eas submit` fallback without a Play key) |
 | Upload keystore | `eas credentials` (EAS generates it on the first build for the package) |
-| Store listing text, contact details, icon, feature graphic, screenshots | `scripts/play-store.ts` from `metadata/android/` (Play Developer Publishing API) |
-| Data safety | Kept in Play Console. `scripts/play-store.ts --data-safety` can push it, but only from a CSV freshly exported from Play Console. |
-| Privacy policy URL, app access, ads, advertising ID, content rating, target audience, category, government/financial/health declarations | ❌ Play Console by hand. **The Publishing API has no endpoint for these.** |
-| Promote internal to production, send for review | ❌ Play Console by hand |
+| Store listing text, icon, feature graphic, screenshots | `supply` from `metadata/android/<locale>/`, with the bundle (`--listing`) or alone (`bun scripts/play.ts listing`) |
+| Promote internal to production (sends it for review) | `bun scripts/play.ts promote`, run by `--review` |
+| Contact details, data safety, privacy policy URL, app access, ads, advertising ID, content rating, target audience, category, government/financial/health declarations | ❌ Play Console by hand (all done for this app). `supply` doesn't cover them. |
+| First release only: roll out the drafts, set production countries, send for review | ❌ Play Console by hand (Google only accepts drafts from a never published app) |
 
-### Store listing as code (`scripts/play-store.ts`)
+### Store listing as code (fastlane `supply` layout)
 
-The Android counterpart of `asc metadata push`. Sources in `metadata/android/`:
+The Android counterpart of `asc metadata push`. Sources in `metadata/android/<locale>/` (only `en-US` today):
 
-- `listing.json`: `defaultLanguage`, `contactEmail`, `contactWebsite`, and per-language `title` (max 30), `shortDescription` (max 80) and `fullDescription` (max 4000). The script checks the limits before sending.
-- `images/`: `icon.png` (512 x 512, rendered from `icon.svg`), `featureGraphic.jpg` (1024 x 500, from `feature-graphic.svg`) and `phoneScreenshots/*.jpg` (sorted by name). The whole folder is git-crypt encrypted, like `screenshots/`.
-- `data-safety.csv` (optional, not present today): the Data safety form, for `--data-safety`. **Start from Play Console > App content > Data safety > Export to CSV**, never from Google's downloadable sample: the sample is missing newer required questions (for example `PSL_SUPPORTED_ACCOUNT_CREATION_METHODS`) and the API rejects it.
+- `title.txt` (max 30), `short_description.txt` (max 80), `full_description.txt` (max 4000). `bun scripts/play.ts check` verifies the limits, and runs before every release that touches Play.
+- `images/`: `icon.png` (512 x 512, rendered from `icon.svg`), `featureGraphic.jpg` (1024 x 500, from `feature-graphic.svg`) and `phoneScreenshots/*.jpg` (sorted by name). git-crypt encrypted (`metadata/android/*/images/**`), like `screenshots/`. Uploads use `--sync_image_upload`, so unchanged images are skipped.
+- **Release notes are not stored here.** `scripts/play.ts` copies the folder to a temp dir and writes the reviewed What's New (`store.config.json`, max 500 chars) as `changelogs/default.txt` for each locale, so every upload carries them and the repo never gets per-release files.
 
 ```bash
-export GOOGLE_PLAY_SERVICE_ACCOUNT=~/.config/cooler/play-service-account.json
-
-bun scripts/play-store.ts --dry-run          # uploads into a temporary edit, validates it, discards it
-bun scripts/play-store.ts                    # listing and images
-bun scripts/play-store.ts --listing          # or any of --listing, --images, --data-safety (opt-in)
+bun scripts/play.ts check                         # fastlane, key signs in, listing limits
+bun scripts/play.ts upload <aab> --listing        # bundle + notes (+ listing, images) to internal testing
+bun scripts/play.ts promote --to production       # newest internal release to production
+bun scripts/play.ts listing                       # listing and images only
+# every command but check takes --dry-run (supply --validate_only: validated by Google, nothing committed)
 ```
 
-Listing text, details and images are sent in one edit, so a failure leaves Play untouched. Images are replaced, never appended. Data safety has its own endpoint, which applies immediately and has no dry-run mode.
+Known `supply` limits: a listing-only push needs a release on the internal track (fails before the very first upload), and `promote` from a track with no releases at all crashes inside fastlane instead of reporting it. Neither happens in the release flow, where the listing goes up with the bundle and promote runs right after it.
 
 Re-taking screenshots: `android emulator create medium_phone`, `android emulator start medium_phone`, install a release APK, switch to dark mode (`adb shell cmd uimode night yes`), clean the status bar with SystemUI demo mode, start the demo, then `adb exec-out screencap -p`. Convert to JPEG (Play rejects alpha). Coordinate taps are more reliable than `uiautomator dump`, which fails while the demo's live deployment is animating.
 
@@ -224,7 +224,7 @@ Steps 1 and 2 are done for this app. They're kept here for reference.
    2. Enable the **Google Play Android Developer API** for that Cloud project.
    3. Play Console > **Users and permissions > Invite new users** with the service account email. On **App permissions**, pick Cooler and grant: View app information; Edit and delete draft apps; Release to production, exclude devices, and use Play App Signing; Release apps to testing tracks; Manage testing tracks and edit tester lists; Manage store presence.
    4. Upload it to EAS: `eas credentials --platform android` > profile `production` > Google Service Account > *Manage your Google Service Account Key for Play Store Submissions* > *Set up*. (Or Expo dashboard > Credentials > Android > `app.getcooler.cooler` > Service credentials.) Pick the **Play** key here, not the Firebase one. With the key assigned on EAS, CI needs only `EXPO_TOKEN`, which it already has.
-3. **Dashboard > Set up your app**: all of these must be complete before a release can leave draft. The store listing and contact website come from `scripts/play-store.ts`; the rest, including the contact email and privacy policy URL, was done by hand in Play Console:
+3. **Dashboard > Set up your app**: all of these must be complete before a release can leave draft. The store listing comes from `supply`; the rest, including the contact details and privacy policy URL, was done by hand in Play Console:
    - **App access**: Cooler needs a Coolify instance and API token, but the built-in demo covers every feature. Say so, and point reviewers at the demo (mirror the iOS review notes).
    - **Ads**: no ads.
    - **Content rating**: IARC questionnaire (category Utility/Productivity; no objectionable content).
@@ -233,7 +233,7 @@ Steps 1 and 2 are done for this app. They're kept here for reference.
    - **Privacy policy**: `https://getcooler.app/legal/privacy`.
    - **Government apps, financial features, health**: not applicable.
    - **App category**: Tools (Play has no "Developer Tools"), plus contact email and website `https://getcooler.app`.
-4. **Main store listing**: pushed by `scripts/play-store.ts`. The rules it was written against, for future edits (no em-dashes):
+4. **Main store listing**: pushed by `supply` from `metadata/android/`. The rules it was written against, for future edits (no em-dashes):
    - App name: max 30 chars ("Cooler for Coolify").
    - Short description: max **80 chars**, no emojis, no "best/#1/free" style claims, no calls to action.
    - Full description: max 4000 chars. Replace iOS-only wording ("iPhone", "Face ID", "iOS Keychain") with Android equivalents ("Android phone", "biometrics", "Android Keystore").
@@ -259,13 +259,13 @@ bun release --eas
 ```
 
 - An Android release adds a `production` profile build that outputs `artifacts/Cooler-release-<version>-android.aab`, then runs `scripts/submit-android.ts` on it. The `.aab` is **not** attached to the GitHub release; the `.apk` is.
-- In CI (`release.yml`), the build matrix gets an extra `android aab` target when `submit=true`, and the `submit-android` job uploads it with `eas submit` (auth via `EXPO_TOKEN` and the service account key stored on EAS). iOS submission is the separate `submit-ios` job.
+- In CI (`release.yml`), the build matrix gets an extra `android aab` target when `submit=true`, and the `submit-android` job runs `scripts/submit-android.ts`. With the `GOOGLE_PLAY_SERVICE_ACCOUNT_JSON` repo secret it installs fastlane and uploads through `supply` with release notes; without it, it uses `eas submit` (auth via `EXPO_TOKEN` and the key stored on EAS) and the release has no notes. iOS submission is the separate `submit-ios` job.
 - **CI dry run**: dispatch `release.yml` with `dry_run=true` (`gh workflow run release.yml --ref <branch> -f platform=android -f submit=true -f dry_run=true`). It typechecks, resolves the version without committing or pushing, runs the real EAS cloud builds, then checks the artifacts (for the `.aab`: bundle structure and `google_app_id`, which proves `google-services.json` was decrypted) instead of submitting. No store upload, metadata push or GitHub release. EAS still consumes a build per target and bumps the remote versionCode.
 - **`--review`** (needs `--push-metadata`, local builds only) sends the release to every testing track and to store review once all uploads and listing pushes are done, Android first:
-  - **Android** (`scripts/play-release.ts`): the bundle eas submit put on the internal track is released on **internal** (rolled out) and **production** (committed, so Play sends it for review), with the What's New as release notes (500 chars max). While the app has never been published, Play only accepts drafts: the script falls back to drafts and prints the Console steps (roll out internal, set production countries, roll out production, Publishing overview > Send changes for review). Later releases need none of that.
+  - **Android** (`bun scripts/play.ts promote`): the release the upload put on **internal** (rolled out, with notes) is promoted to **production** with `supply --track_promote_to`, notes included; the commit sends it for review. While the app has never been published, Play only accepts drafts: upload and promote fall back to drafts and print the Console steps (roll out internal, set production countries, roll out production, Publishing overview > Send changes for review). Later releases need none of that.
   - **iOS** (`scripts/review-ios.ts`): waits for processing (up to 60 minutes), adds the build to every TestFlight group without access to all builds (today **Public**, the internal **Team (Expo)** group gets every build on its own) and submits it for Beta App Review with the What's New as What to Test, then `asc validate` and `asc review submit` on the version `eas metadata:push` just created. `automaticRelease` in `store.config.json` releases it once approved.
-  - Both scripts take `--dry-run`. `release-ci-store` does not support `--review` yet.
-- `--push-metadata` with Android submitted also pushes the Play listing (`scripts/play-store.ts`): a dry run validates the key and listing before anything is built, the real push follows the bundle submit. With `--eas` it is pushed from your machine at dispatch, because CI has no Play key. The key defaults to `~/.config/cooler/play-service-account.json` (override with `GOOGLE_PLAY_SERVICE_ACCOUNT`). Play release notes ("What's new") are not pushed; add them in Play Console when rolling out.
+  - Both take `--dry-run`. `release-ci-store` does not support `--review` yet.
+- `--push-metadata` with Android submitted also pushes the Play listing: local releases send it with the bundle (`submit-android.ts --listing`); with `--eas` it is pushed from your machine at dispatch (`play.ts listing`, only warns if Play has no release yet), because CI has no Play key. `bun scripts/play.ts check` (fastlane, key, listing limits) runs before anything is built. The key defaults to `~/.config/cooler/play-service-account.json` (override with `GOOGLE_PLAY_SERVICE_ACCOUNT`, or `GOOGLE_PLAY_SERVICE_ACCOUNT_JSON` in CI).
 - Raw equivalents, without the script:
   ```bash
   eas build --platform android --profile production          # remote, or add --local
