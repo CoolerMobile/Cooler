@@ -28,7 +28,7 @@ So EAS gets a build to **TestFlight** and manages text metadata, but the final *
 
 ## Safety
 
-- `eas submit` and `bun release --submit` are **outward-facing** (they push git, create a GitHub release, and upload a binary to Apple). Get an explicit go-ahead for *this* release before running them. A build alone (`eas build`) is safe/reversible; submission is not.
+- `eas submit` and `bun release` are **outward-facing** (they push git, create a GitHub release, and upload a binary to Apple). Get an explicit go-ahead for *this* release before running them. A build alone (`eas build`) is safe/reversible; submission is not.
 - Confirm flags with `eas <cmd> --help`; prefer `--non-interactive` in automation.
 
 ## Preflight
@@ -50,10 +50,10 @@ The common flows are aliased so you do not have to remember the flags. `:store` 
 
 | Script | Expands to | What it does |
 | --- | --- | --- |
-| `bun run release:ios` | `--ios --submit` | Local build → TestFlight |
-| `bun run release:store` (`just release-store`) | `--ios --android --submit --push-metadata --review` | Full store release: local builds, both listings pushed (What's New reviewed first), then every testing track and both store reviews (see `--review` below) |
-| `bun run release:eas` | `--eas --submit` | Remote CI builds (both platforms) → TestFlight and Google Play |
-| `bun run release:eas:store` | `--eas --submit --push-metadata` | Review What's New locally and push the Play listing from this machine, then CI builds → TestFlight and Google Play → push App Store metadata |
+| `bun run release:ios` | `--ios` | Local build → TestFlight |
+| `bun run release:store` (`just release-store`) | `--ios --android --push-metadata --review` | Full store release: local builds, both listings pushed (What's New reviewed first), then every testing track and both store reviews (see `--review` below) |
+| `bun run release:eas` | `--eas` | Remote CI builds (both platforms) → TestFlight and Google Play |
+| `bun run release:eas:store` | `--eas --push-metadata` | Review What's New locally and push the Play listing from this machine, then CI builds → TestFlight and Google Play → push App Store metadata |
 | `bun run release:nightly` | `--ios --nightly` | Internal nightly (never submitted) |
 | `bun run release:bump` | `--bump-only` | Just compute/write the next version |
 
@@ -61,19 +61,19 @@ Use bare `bun release …` with raw flags for anything else (Android, both platf
 
 ```bash
 # iOS release, build locally, then submit to TestFlight:
-bun release --ios --submit
+bun release --ios
 
 # same, plus push the live App Store listing + What's New (reviewed first):
-bun release --ios --submit --push-metadata
+bun release --ios --push-metadata
 
 # iOS release built remotely by dispatching the EAS GitHub workflow (release.yml):
-bun release --eas --ios --submit
+bun release --eas --ios
 
 # remote, and also push store metadata in CI (uses the committed store.config.json):
-bun release --eas --ios --submit --push-metadata
+bun release --eas --ios --push-metadata
 
 # both platforms, explicit version:
-bun release --android --ios --submit 1.3.3
+bun release --android --ios 1.3.3
 
 # internal nightly (never submitted):
 bun release --ios --nightly
@@ -88,10 +88,11 @@ Notes from `scripts/release.ts`:
 - On submit it runs `eas submit --platform ios --path <artifact> --profile production --non-interactive`, i.e. straight to **TestFlight**.
 - It creates a git tag `vX.Y.Z` and a GitHub release with generated notes.
 - **The What's New review runs on your machine for both paths.** `--eas … --push-metadata` shows the notes and waits for `y/N` locally, commits the approved `store.config.json`, then dispatches; CI's `metadata` job pushes that committed file (no CI prompt). So you always see and approve the copy before it goes live, whether the build is local or remote.
-- **Store metadata pushes only on demand.** A plain `--ios --submit` builds and ships to TestFlight but does **not** touch the live App Store listing; it just prints how to push. To also sync the listing + What's New, add **`--push-metadata`**.
-- **Release notes are always on, for every `--submit` release (local and `--eas`, no flag):** the script generates (or reuses) the "What's New", **prints it in the terminal, and requires a `y/N` confirmation** before it does anything outward-facing. The same text becomes the TestFlight **What to Test** (`submit-ios.ts`, every upload), the Google Play **release notes** (`submit-android.ts` adds them after `eas submit` through `play-release.ts --notes-only`, keeping the release status; 500 chars max) and, with `--push-metadata`, the App Store What's New. It reuses `store.config.json` → `releaseNotes` only if they were **edited since the last release** (e.g. notes you polished via this skill); the release commit keeps the previous release's notes, so unchanged ones are treated as stale and redrafted from commits with `whats-new.sh`. `WHATS_NEW_YES=1` skips the prompt for non-interactive runs. No em-dashes are ever emitted. In CI, Play release notes need the `GOOGLE_PLAY_SERVICE_ACCOUNT_JSON` repo secret (the Play key JSON); without it the upload still goes through and the notes step only warns.
-  - **Local** (`--ios --submit --push-metadata`): confirm → build → submit → `eas metadata:push`.
-  - **Remote** (`--eas --ios --submit --push-metadata`): the review+confirm happens **on your machine first**; on approval the script commits `store.config.json` and pushes, then dispatches `release.yml` with `push_metadata=true`. The workflow's `metadata` job (after submit) runs `eas metadata:push` on that committed file, so CI publishes exactly the notes you reviewed. No prompt runs in CI.
+- **Store metadata pushes only on demand.** A plain `--ios` builds and ships to TestFlight but does **not** touch the live App Store listing; it just prints how to push. To also sync the listing + What's New, add **`--push-metadata`**.
+- **Every release is a store submission.** `bun release` (and every `just release*` recipe) submits iOS to TestFlight and Android to the Google Play track in `eas.json` without any flag; only `--nightly` builds stay out of the stores. `--submit` is still accepted as a no-op, and the `release.yml` dispatch defaults `submit` to true (ignored for nightly).
+- **Release notes are always on, for every release (local and `--eas`, no flag):** the script generates (or reuses) the "What's New", **prints it in the terminal, and requires a `y/N` confirmation** before it does anything outward-facing. The same text becomes the TestFlight **What to Test** (`submit-ios.ts`, every upload), the Google Play **release notes** (`submit-android.ts` adds them after `eas submit` through `play-release.ts --notes-only`, keeping the release status; 500 chars max) and, with `--push-metadata`, the App Store What's New. It reuses `store.config.json` → `releaseNotes` only if they were **edited since the last release** (e.g. notes you polished via this skill); the release commit keeps the previous release's notes, so unchanged ones are treated as stale and redrafted from commits with `whats-new.sh`. `WHATS_NEW_YES=1` skips the prompt for non-interactive runs. No em-dashes are ever emitted. In CI, Play release notes need the `GOOGLE_PLAY_SERVICE_ACCOUNT_JSON` repo secret (the Play key JSON); without it the upload still goes through and the notes step only warns.
+  - **Local** (`--ios --push-metadata`): confirm → build → submit → `eas metadata:push`.
+  - **Remote** (`--eas --ios --push-metadata`): the review+confirm happens **on your machine first**; on approval the script commits `store.config.json` and pushes, then dispatches `release.yml` with `push_metadata=true`. The workflow's `metadata` job (after submit) runs `eas metadata:push` on that committed file, so CI publishes exactly the notes you reviewed. No prompt runs in CI.
 
 ## Raw EAS equivalents (when not using the script)
 
@@ -119,7 +120,7 @@ eas metadata:push      # ⚠️ OUTWARD-FACING: writes the LIVE App Store listin
 
 ### Auto-generate "What's New" from commits
 
-`bun release --ios --submit` already does this and shows it for confirmation (see above). The steps below are for doing it by hand, or for polishing the copy so the release run reuses it instead of the mechanical draft.
+`bun release --ios` already does this and shows it for confirmation (see above). The steps below are for doing it by hand, or for polishing the copy so the release run reuses it instead of the mechanical draft.
 
 `whats-new.sh` has two modes:
 ```bash
@@ -133,7 +134,7 @@ To hand-author polished notes:
 1. Run the grouped mode for the range to see the raw changes.
 2. **Rewrite** into concise, benefit-focused copy — lead with user value, group into a short bulleted list, friendly tone, under 4000 characters, and do **not** paste commit subjects verbatim.
 3. **No em-dashes or en-dashes** (Dan's rule) — use a colon, comma, or period instead. Applies to all `releaseNotes` and listing copy.
-4. Write the result into `store.config.json` → `apple.info.<locale>.releaseNotes` (use `\n` for line breaks). Now `bun release` will reuse it (it only auto-drafts when `releaseNotes` is empty).
+4. Write the result into `store.config.json` → `apple.info.<locale>.releaseNotes` (use `\n` for line breaks). Now `bun release` will reuse it (it auto-drafts when `releaseNotes` is empty or unchanged since the last release).
 5. `eas metadata:lint`, then `eas metadata:push` (outward-facing — get go-ahead) to sync.
 
 (The `asc-whats-new-writer` skill has extra copywriting heuristics if wanted; the flow above keeps everything in EAS.)
@@ -185,7 +186,7 @@ Researched December 2026 against the Expo Submit docs, the `eas.json` reference,
 
 | Step | Tool |
 | --- | --- |
-| Build the `.aab` | `eas build --platform android --profile production` (or `bun release --android --submit`) |
+| Build the `.aab` | `eas build --platform android --profile production` (or `bun release --android`) |
 | Upload to a Play track | `eas submit` via `scripts/submit-android.ts` |
 | Upload keystore | `eas credentials` (EAS generates it on the first build for the package) |
 | Store listing text, contact details, icon, feature graphic, screenshots | `scripts/play-store.ts` from `metadata/android/` (Play Developer Publishing API) |
@@ -248,19 +249,19 @@ eas whoami
 eas build:list --platform android --limit 5
 
 # android only: builds the apk (GitHub) and aab (Play) locally, submits the aab
-bun release --android --submit
+bun release --android
 
 # both platforms, local builds
-bun release --android --ios --submit
+bun release --android --ios
 
 # both platforms on EAS cloud via release.yml
-bun release --eas --submit
+bun release --eas
 ```
 
-- `--submit` on Android adds a `production` profile build that outputs `artifacts/Cooler-release-<version>-android.aab`, then runs `scripts/submit-android.ts` on it. The `.aab` is **not** attached to the GitHub release; the `.apk` is.
+- An Android release adds a `production` profile build that outputs `artifacts/Cooler-release-<version>-android.aab`, then runs `scripts/submit-android.ts` on it. The `.aab` is **not** attached to the GitHub release; the `.apk` is.
 - In CI (`release.yml`), the build matrix gets an extra `android aab` target when `submit=true`, and the `submit-android` job uploads it with `eas submit` (auth via `EXPO_TOKEN` and the service account key stored on EAS). iOS submission is the separate `submit-ios` job.
 - **CI dry run**: dispatch `release.yml` with `dry_run=true` (`gh workflow run release.yml --ref <branch> -f platform=android -f submit=true -f dry_run=true`). It typechecks, resolves the version without committing or pushing, runs the real EAS cloud builds, then checks the artifacts (for the `.aab`: bundle structure and `google_app_id`, which proves `google-services.json` was decrypted) instead of submitting. No store upload, metadata push or GitHub release. EAS still consumes a build per target and bumps the remote versionCode.
-- **`--review`** (needs `--submit --push-metadata`, local builds only) sends the release to every testing track and to store review once all uploads and listing pushes are done, Android first:
+- **`--review`** (needs `--push-metadata`, local builds only) sends the release to every testing track and to store review once all uploads and listing pushes are done, Android first:
   - **Android** (`scripts/play-release.ts`): the bundle eas submit put on the internal track is released on **internal** (rolled out) and **production** (committed, so Play sends it for review), with the What's New as release notes (500 chars max). While the app has never been published, Play only accepts drafts: the script falls back to drafts and prints the Console steps (roll out internal, set production countries, roll out production, Publishing overview > Send changes for review). Later releases need none of that.
   - **iOS** (`scripts/review-ios.ts`): waits for processing (up to 60 minutes), adds the build to every TestFlight group without access to all builds (today **Public**, the internal **Team (Expo)** group gets every build on its own) and submits it for Beta App Review with the What's New as What to Test, then `asc validate` and `asc review submit` on the version `eas metadata:push` just created. `automaticRelease` in `store.config.json` releases it once approved.
   - Both scripts take `--dry-run`. `release-ci-store` does not support `--review` yet.
