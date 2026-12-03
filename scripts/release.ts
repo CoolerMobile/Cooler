@@ -69,9 +69,12 @@ const usage = [
   "else drafts them from commits. Set WHATS_NEW_YES=1 to skip the prompt (non-interactive).",
   "",
   "Store listings are pushed only on demand: add --push-metadata.",
-  "For Android, the Google Play listing (scripts/play-store.ts) is validated with a dry",
-  "run before building and pushed after the bundle is submitted. With --eas it is",
-  "pushed from this machine at dispatch, since CI has no Play key.",
+  "For Android, the Google Play listing (metadata/android, fastlane supply layout) goes",
+  "up with the bundle. With --eas it is pushed from this machine at dispatch, since CI",
+  "has no Play key.",
+  "",
+  "Google Play goes through fastlane supply (scripts/play.ts): fastlane, the Play key and",
+  "the listing limits are checked before building.",
   "",
   "An Android release also builds an app bundle (.aab) with the production",
   "profile and uploads it to the Google Play track set in eas.json. The installable",
@@ -445,20 +448,12 @@ const platforms: Platform[] = both
 // --push-metadata also covers the google play listing whenever android is submitted
 const pushPlayListing = pushMetadata && submit && platforms.includes("android")
 
-// fail on a bad play key or listing before anything is reviewed, built or
-// dispatched; the dry run opens an edit, validates it and discards it
-if (pushPlayListing) {
-  console.log("Validating the Google Play listing (metadata/android)...")
-  run("bun", ["scripts/play-store.ts", "--dry-run"])
-}
-
-/**
- * pushes the google play listing, text and images, from metadata/android
- */
-const pushGooglePlayListing = () => {
-  console.log("Pushing the Google Play listing (metadata/android)...")
-  run("bun", ["scripts/play-store.ts"])
-  console.log("Store listing synced to Google Play.")
+// local android releases go to google play through fastlane supply, and so does
+// the listing an --eas release pushes from here; check fastlane, the play key and
+// the listing limits before anything is reviewed, built or dispatched
+if (submit && platforms.includes("android") && (!useEas || pushPlayListing)) {
+  console.log("Checking Google Play (fastlane, key, metadata/android)...")
+  run("bun", ["scripts/play.ts", "check"])
 }
 
 /**
@@ -640,12 +635,28 @@ if (useEas) {
         ? ", TestFlight submission enabled"
         : ", Google Play submission enabled"
 
-  // ci has no play key, so the play listing goes out from here
-  if (pushPlayListing) pushGooglePlayListing()
+  // ci has no play key, so the play listing goes out from here; supply needs a
+  // release on the internal track for it, so a failure only warns, the ci run
+  // is already dispatched
+  let playListingPushed = false
+  if (pushPlayListing) {
+    console.log("Pushing the Google Play listing (metadata/android)...")
+    playListingPushed = Bun.spawnSync(["bun", "scripts/play.ts", "listing"], {
+      cwd: root,
+      stdout: "inherit",
+      stderr: "inherit",
+    }).success
+    if (!playListingPushed) {
+      console.warn(
+        "The Google Play listing was not pushed. Once the bundle is on internal testing, " +
+          "push it with `bun scripts/play.ts listing`."
+      )
+    }
+  }
 
   const metadataDescription = [
     pushMetadataRemote ? ", App Store metadata (listing + What's New) reviewed and queued for CI push" : "",
-    pushPlayListing ? ", Google Play listing pushed" : "",
+    playListingPushed ? ", Google Play listing pushed" : "",
   ].join("")
 
   console.log(
@@ -809,25 +820,24 @@ const androidBundle = artifacts.find(({ output }) => output.endsWith(".aab"))
 if (submit && androidBundle) {
   console.log(`Submitting Cooler v${version} to Google Play...`)
 
-  // the shared submit step, the same one the eas workflow runs
-  run("bun", ["scripts/submit-android.ts", androidBundle.output])
+  // the shared submit step, the same one the eas workflow runs: internal testing
+  // with the release notes, plus the listing and images with --push-metadata
+  run("bun", ["scripts/submit-android.ts", androidBundle.output, ...(pushPlayListing ? ["--listing"] : [])])
 
-  if (pushPlayListing) {
-    pushGooglePlayListing()
-  } else {
+  if (!pushPlayListing) {
     console.log(
       "The Google Play listing was not pushed. Push it on demand with " +
-        "`bun release --android --push-metadata`, or directly with `bun scripts/play-store.ts`."
+        "`bun release --android --push-metadata`, or directly with `bun scripts/play.ts listing`."
     )
   }
 }
 
-// testing tracks and store review, once every upload and listing push is done;
-// android first, since ios waits for apple's processing
+// store review, once every upload and listing push is done; android first, since
+// ios waits for apple's processing
 if (review) {
   if (androidBundle) {
-    console.log(`Releasing Cooler v${version} to Google Play internal testing and production...`)
-    run("bun", ["scripts/play-release.ts", "--tracks", "internal,production"])
+    console.log(`Promoting Cooler v${version} from Google Play internal testing to production...`)
+    run("bun", ["scripts/play.ts", "promote", "--to", "production"])
   }
 
   if (iosArtifact) {
