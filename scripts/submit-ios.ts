@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from "node:fs"
 import { join } from "node:path"
+import { readReleaseNotes } from "./release-notes"
 
 /**
  * uploads an ios build to app store connect for testflight
@@ -7,6 +8,8 @@ import { join } from "node:path"
  * the one submission step for every release, whether the ipa was built locally
  * or on eas; it talks to app store connect directly through asc, so it never
  * waits in a build service queue
+ *
+ * the release notes in store.config.json go along as the what to test
  *
  * auth is asc's own: the signed-in keychain profile locally, or ASC_KEY_ID,
  * ASC_ISSUER_ID and ASC_PRIVATE_KEY_B64 in ci
@@ -35,9 +38,27 @@ const eas = JSON.parse(readFileSync(join(root, "eas.json"), "utf8"))
 const appId: string | undefined = eas.submit?.production?.ios?.ascAppId
 if (!appId) fail("No App Store Connect app id at submit.production.ios.ascAppId in eas.json.")
 
+// the reviewed release notes become the testflight what to test
+const notes = readReleaseNotes()
+if (!notes) console.warn("No release notes in store.config.json, uploading without What to Test.")
+
 // watch briefly after the upload, so an immediate processing rejection fails the release
 const upload = Bun.spawnSync(
-  ["asc", "builds", "upload", "--app", appId!, "--ipa", ipa!, "--verify-timeout", "2m", "--output", "table", ...extra],
+  [
+    "asc",
+    "builds",
+    "upload",
+    "--app",
+    appId!,
+    "--ipa",
+    ipa!,
+    "--verify-timeout",
+    "2m",
+    ...(notes ? ["--test-notes", notes, "--locale", "en-US"] : []),
+    "--output",
+    "table",
+    ...extra,
+  ],
   { cwd: root, stdout: "inherit", stderr: "inherit" }
 )
 if (!upload.success) fail(`Uploading ${ipa} to App Store Connect failed.`)
