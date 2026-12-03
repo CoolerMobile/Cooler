@@ -46,14 +46,14 @@ Confirm the working tree is clean for version files (the release script refuses 
 
 ### Convenience scripts (package.json)
 
-The common iOS flows are aliased so you do not have to remember the flags. `:store` means "also push the App Store listing + What's New" (reviewed first); `:eas` means "build remotely in CI". A version can still be appended, e.g. `bun run release:store 1.3.3`.
+The common flows are aliased so you do not have to remember the flags. `:store` means "also push the store listings": the App Store listing + What's New (reviewed first) and the Google Play listing (`metadata/android`, validated with a dry run before building); `:eas` means "build remotely in CI". A version can still be appended, e.g. `bun run release:store 1.3.3`.
 
 | Script | Expands to | What it does |
 | --- | --- | --- |
 | `bun run release:ios` | `--ios --submit` | Local build → TestFlight |
-| `bun run release:store` | `--ios --submit --push-metadata` | Local build → TestFlight, then push listing + What's New (review first) |
-| `bun run release:eas` | `--eas --ios --submit` | Remote CI build → TestFlight |
-| `bun run release:eas:store` | `--eas --ios --submit --push-metadata` | Review What's New locally, then CI build → TestFlight → push metadata |
+| `bun run release:store` | `--ios --android --submit --push-metadata` | Local builds → TestFlight and the Play internal track (draft), then push both store listings (What's New reviewed first) |
+| `bun run release:eas` | `--eas --submit` | Remote CI builds (both platforms) → TestFlight and Google Play |
+| `bun run release:eas:store` | `--eas --submit --push-metadata` | Review What's New locally and push the Play listing from this machine, then CI builds → TestFlight and Google Play → push App Store metadata |
 | `bun run release:nightly` | `--ios --nightly` | Internal nightly (never submitted) |
 | `bun run release:bump` | `--bump-only` | Just compute/write the next version |
 
@@ -260,7 +260,7 @@ bun release --eas --submit
 - `--submit` on Android adds a `production` profile build that outputs `artifacts/Cooler-release-<version>-android.aab`, then runs `scripts/submit-android.ts` on it. The `.aab` is **not** attached to the GitHub release; the `.apk` is.
 - In CI (`release.yml`), the build matrix gets an extra `android aab` target when `submit=true`, and the `submit-android` job uploads it with `eas submit` (auth via `EXPO_TOKEN` and the service account key stored on EAS). iOS submission is the separate `submit-ios` job.
 - **CI dry run**: dispatch `release.yml` with `dry_run=true` (`gh workflow run release.yml --ref <branch> -f platform=android -f submit=true -f dry_run=true`). It typechecks, resolves the version without committing or pushing, runs the real EAS cloud builds, then checks the artifacts (for the `.aab`: bundle structure and `google_app_id`, which proves `google-services.json` was decrypted) instead of submitting. No store upload, metadata push or GitHub release. EAS still consumes a build per target and bumps the remote versionCode.
-- `--push-metadata` only touches App Store Connect; it has no effect on Play.
+- `--push-metadata` with Android submitted also pushes the Play listing (`scripts/play-store.ts`): a dry run validates the key and listing before anything is built, the real push follows the bundle submit. With `--eas` it is pushed from your machine at dispatch, because CI has no Play key. The key defaults to `~/.config/cooler/play-service-account.json` (override with `GOOGLE_PLAY_SERVICE_ACCOUNT`). Play release notes ("What's new") are not pushed; add them in Play Console when rolling out.
 - Raw equivalents, without the script:
   ```bash
   eas build --platform android --profile production          # remote, or add --local
