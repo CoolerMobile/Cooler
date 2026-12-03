@@ -1,5 +1,6 @@
 import { createSign } from "node:crypto"
 import { existsSync, readdirSync, readFileSync } from "node:fs"
+import { homedir } from "node:os"
 import { extname, join } from "node:path"
 
 /**
@@ -17,7 +18,8 @@ import { extname, join } from "node:path"
  * since the form is usually kept in play console
  *
  * auth is the play service account key, from GOOGLE_PLAY_SERVICE_ACCOUNT (a path)
- * or GOOGLE_PLAY_SERVICE_ACCOUNT_JSON (the json itself, for ci)
+ * or GOOGLE_PLAY_SERVICE_ACCOUNT_JSON (the json itself, for ci), falling back to
+ * ~/.config/cooler/play-service-account.json
  *
  * usage: bun scripts/play-store.ts [--listing] [--images] [--data-safety] [--dry-run]
  * with no section flags, the listing and images are pushed
@@ -75,15 +77,18 @@ if (!packageName) fail("No android.package in app.json.")
  * @returns {ServiceAccount} key
  */
 const loadServiceAccount = (): ServiceAccount => {
-  const inline = process.env.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON
-  const path = process.env.GOOGLE_PLAY_SERVICE_ACCOUNT
-  if (!inline && !path) {
-    fail("Set GOOGLE_PLAY_SERVICE_ACCOUNT to the Play service account key path (or GOOGLE_PLAY_SERVICE_ACCOUNT_JSON to its contents).")
-  }
   // inline json wins, so an unused stale path never blocks it
+  const inline = process.env.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON
   if (inline) return JSON.parse(inline)
-  if (!existsSync(path!)) fail(`No service account key at ${path}.`)
-  return JSON.parse(readFileSync(path!, "utf8"))
+
+  const path = process.env.GOOGLE_PLAY_SERVICE_ACCOUNT ?? join(homedir(), ".config", "cooler", "play-service-account.json")
+  if (!existsSync(path)) {
+    fail(
+      `No Play service account key at ${path}. Set GOOGLE_PLAY_SERVICE_ACCOUNT to its path ` +
+        "(or GOOGLE_PLAY_SERVICE_ACCOUNT_JSON to its contents)."
+    )
+  }
+  return JSON.parse(readFileSync(path, "utf8"))
 }
 
 /**

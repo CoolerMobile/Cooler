@@ -49,17 +49,20 @@ const usage = [
   "  --eas           Dispatch the existing EAS GitHub workflow (both platforms unless --android or --ios)",
   "  --local         Build locally (the default)",
   "  --bump-only     Only update app and native versions, then print the new version",
-  "  --push-metadata Also push the store listing + What's New to App Store Connect",
+  "  --push-metadata Also push the store listings: App Store Connect (listing + What's New)",
+  "                  for iOS, Google Play (metadata/android) for Android",
   "",
   "Every build first checks that the working tree is clean and in step with origin,",
   "offering to push unpushed commits (or fast-forward a branch that is behind).",
   "Set PREFLIGHT_YES=1 to accept those offers without a prompt.",
   "",
-  "Store metadata (listing text + App Store \"What's New\") is pushed only on demand:",
-  "add --push-metadata to an iOS store submission (--ios --submit --push-metadata).",
-  "When pushing, the \"What's New\" is shown for review and must be confirmed before",
-  "building. It reuses releaseNotes from store.config.json if set, else drafts them",
-  "from commits. Set WHATS_NEW_YES=1 to skip the prompt (non-interactive).",
+  "Store metadata is pushed only on demand: add --push-metadata to a store submission",
+  "(--submit). For iOS, the \"What's New\" is shown for review and must be confirmed",
+  "before building. It reuses releaseNotes from store.config.json if set, else drafts",
+  "them from commits. Set WHATS_NEW_YES=1 to skip the prompt (non-interactive).",
+  "For Android, the Google Play listing (scripts/play-store.ts) is validated with a dry",
+  "run before building and pushed after the bundle is submitted. With --eas it is",
+  "pushed from this machine at dispatch, since CI has no Play key.",
   "",
   "An Android store submission also builds an app bundle (.aab) with the production",
   "profile and uploads it to the Google Play track set in eas.json. The installable",
@@ -75,6 +78,7 @@ const usage = [
   "  bun release --android --submit",
   "  bun release --android --ios",
   "  bun release --android --ios --submit",
+  "  bun release --android --ios --submit --push-metadata",
   "  bun release --eas",
   "  bun release --eas --submit",
   "  bun release --eas --ios --submit",
@@ -137,7 +141,7 @@ if (pushMetadata && bumpOnly) {
 
 if (pushMetadata && !submit) {
   throw new Error(
-    "--push-metadata only applies to a store submission; add --submit (store metadata pushes alongside the iOS submission).\n\n" +
+    "--push-metadata only applies to a store submission; add --submit (store metadata pushes alongside each store submission).\n\n" +
       usage
   )
 }
@@ -420,6 +424,25 @@ const platforms: Platform[] = both
         ? ["android", "ios"]
         : ["android"]
 
+// --push-metadata also covers the google play listing whenever android is submitted
+const pushPlayListing = pushMetadata && submit && platforms.includes("android")
+
+// fail on a bad play key or listing before anything is reviewed, built or
+// dispatched; the dry run opens an edit, validates it and discards it
+if (pushPlayListing) {
+  console.log("Validating the Google Play listing (metadata/android)...")
+  run("bun", ["scripts/play-store.ts", "--dry-run"])
+}
+
+/**
+ * pushes the google play listing, text and images, from metadata/android
+ */
+const pushGooglePlayListing = () => {
+  console.log("Pushing the Google Play listing (metadata/android)...")
+  run("bun", ["scripts/play-store.ts"])
+  console.log("Store listing synced to Google Play.")
+}
+
 // ── App Store "What's New": generate (or reuse), SHOW, and confirm ──
 // Only when metadata will actually be pushed (--push-metadata) for a store-submitted
 // iOS release — there is no point reviewing notes we are not going to publish. Reuses
@@ -575,9 +598,13 @@ if (useEas) {
         ? ", TestFlight submission enabled"
         : ", Google Play submission enabled"
 
-  const metadataDescription = pushMetadataRemote
-    ? ", store metadata (listing + What's New) reviewed and queued for CI push"
-    : ""
+  // ci has no play key, so the play listing goes out from here
+  if (pushPlayListing) pushGooglePlayListing()
+
+  const metadataDescription = [
+    pushMetadataRemote ? ", App Store metadata (listing + What's New) reviewed and queued for CI push" : "",
+    pushPlayListing ? ", Google Play listing pushed" : "",
+  ].join("")
 
   console.log(
     `EAS ${channel} ${platform} release dispatched from ${branch} (${bump} bump${submissionDescription}${metadataDescription}).`
@@ -741,4 +768,13 @@ if (submit && androidBundle) {
 
   // the shared submit step, the same one the eas workflow runs
   run("bun", ["scripts/submit-android.ts", androidBundle.output])
+
+  if (pushPlayListing) {
+    pushGooglePlayListing()
+  } else {
+    console.log(
+      "The Google Play listing was not pushed. Push it on demand with " +
+        "`bun release --android --submit --push-metadata`, or directly with `bun scripts/play-store.ts`."
+    )
+  }
 }

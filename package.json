@@ -15,7 +15,7 @@
     "eas-build-post-install": "bun run fix:licenses",
     "release": "bun scripts/release.ts",
     "release:ios": "bun scripts/release.ts --ios --submit",
-    "release:store": "bun scripts/release.ts --ios --submit --push-metadata",
+    "release:store": "bun scripts/release.ts --ios --android --submit --push-metadata",
     "release:eas": "bun scripts/release.ts --eas --submit",
     "release:eas:store": "bun scripts/release.ts --eas --submit --push-metadata",
     "release:nightly": "bun scripts/release.ts --ios --nightly",
