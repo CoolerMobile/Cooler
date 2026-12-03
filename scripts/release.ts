@@ -51,6 +51,10 @@ const usage = [
   "  --bump-only     Only update app and native versions, then print the new version",
   "  --push-metadata Also push the store listings: App Store Connect (listing + What's New)",
   "                  for iOS, Google Play (metadata/android) for Android",
+  "  --review        Also send the release to every testing track and to store review:",
+  "                  every TestFlight group (with beta app review) and App Store review",
+  "                  for iOS, internal testing and production for Android. Needs",
+  "                  --submit and --push-metadata; local builds only",
   "",
   "Every build first checks that the working tree is clean and in step with origin,",
   "offering to push unpushed commits (or fast-forward a branch that is behind).",
@@ -79,6 +83,7 @@ const usage = [
   "  bun release --android --ios",
   "  bun release --android --ios --submit",
   "  bun release --android --ios --submit --push-metadata",
+  "  bun release --android --ios --submit --push-metadata --review",
   "  bun release --eas",
   "  bun release --eas --submit",
   "  bun release --eas --ios --submit",
@@ -96,6 +101,7 @@ const submit = args.includes("--submit")
 const nightly = args.includes("--nightly")
 const bumpOnly = args.includes("--bump-only")
 const pushMetadata = args.includes("--push-metadata")
+const review = args.includes("--review")
 
 // --android --ios (in either order) targets both platforms in one run, and an
 // --eas release builds both unless --android or --ios narrows it
@@ -110,6 +116,7 @@ const knownFlags = new Set([
   "--nightly",
   "--bump-only",
   "--push-metadata",
+  "--review",
 ])
 
 const unknownFlags = args.filter((arg) => arg.startsWith("--") && !knownFlags.has(arg))
@@ -144,6 +151,15 @@ if (pushMetadata && !submit) {
     "--push-metadata only applies to a store submission; add --submit (store metadata pushes alongside each store submission).\n\n" +
       usage
   )
+}
+
+// store review needs the store version and its what's new, which --push-metadata writes
+if (review && !(submit && pushMetadata)) {
+  throw new Error("--review needs --submit and --push-metadata.\n\n" + usage)
+}
+
+if (review && useEas) {
+  throw new Error("--review only runs with local builds; drop --eas.\n\n" + usage)
 }
 
 const requestedBump = positionalArgs[0] === "auto" ? undefined : positionalArgs[0]
@@ -615,7 +631,8 @@ if (useEas) {
 
 // Local build path: review the What's New before building. (The --eas path above
 // already reviewed and committed it before dispatching to CI.)
-if (submit && pushMetadata && platforms.includes("ios")) {
+// google play release notes reuse the what's new too, so --review always reviews it
+if (submit && pushMetadata && (platforms.includes("ios") || review)) {
   reviewWhatsNew()
 }
 
@@ -776,5 +793,19 @@ if (submit && androidBundle) {
       "The Google Play listing was not pushed. Push it on demand with " +
         "`bun release --android --submit --push-metadata`, or directly with `bun scripts/play-store.ts`."
     )
+  }
+}
+
+// testing tracks and store review, once every upload and listing push is done;
+// android first, since ios waits for apple's processing
+if (review) {
+  if (androidBundle) {
+    console.log(`Releasing Cooler v${version} to Google Play internal testing and production...`)
+    run("bun", ["scripts/play-release.ts", "--tracks", "internal,production"])
+  }
+
+  if (iosArtifact) {
+    console.log(`Sending Cooler v${version} to TestFlight testers and App Store review...`)
+    run("bun", ["scripts/review-ios.ts", iosArtifact.output])
   }
 }

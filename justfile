@@ -11,13 +11,13 @@
 default:
     @just --list --unsorted
 
-# ───────────────────────── Releasing (iOS → TestFlight) ─────────────────────────
+# ─────────────────────────────────── Releasing ───────────────────────────────────
 
 # Build locally, submit to TestFlight. The everyday release.
 release *args:
     bun run release:ios {{args}}
 
-# Local release + push the App Store listing & What's New (you review it first).
+# Full store release, both platforms: builds locally, pushes both store listings (you review the What's New first), sends the version to every testing track (TestFlight groups, Play internal) and to App Store and Google Play review.
 release-store *args:
     bun run release:store {{args}}
 
