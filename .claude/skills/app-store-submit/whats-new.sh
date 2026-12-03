@@ -31,7 +31,27 @@ if [[ -z "$RANGE" ]]; then
 fi
 echo "whats-new range: $RANGE" >&2
 
-subjects="$(git log "$RANGE" --no-merges --format='%s' || true)"
+# Only changes users can see belong in a store "What's New"; the GitHub release
+# keeps the full commit list. A commit counts when it touches app code, and a
+# squash merge counts through the "* type(scope): subject" lines in its body,
+# since its own subject is just the PR title.
+app_paths='^(src|assets|android|ios|plugins)/|^app\.json$'
+
+subjects="$(
+  for sha in $(git log "$RANGE" --no-merges --format='%H' || true); do
+    body="$(git log -1 --format='%b' "$sha")"
+    squashed="$(printf '%s\n' "$body" | sed -nE 's/^\* ([a-z]+(\([^)]*\))?!?:.*)$/\1/p')"
+    if [[ -n "$squashed" ]]; then
+      printf '%s\n' "$squashed"
+    elif git show --name-only --format= "$sha" | grep -qE "$app_paths"; then
+      git log -1 --format='%s' "$sha"
+    fi
+  done
+)"
+
+# Tooling scopes never reach users, whatever the commit type.
+internal_scopes='release|ci|cd|skills?|docs?|build|deps?|dev|scripts?|tooling|tests?|lint|metadata|store'
+subjects="$(printf '%s\n' "$subjects" | grep -vE "^[a-z]+\((${internal_scopes})\)!?:" || true)"
 
 # Normalize any em/en dash in emitted text to ": " (spaced). The bracket class
 # below must contain the dash characters themselves; that is the strip pattern.
@@ -54,7 +74,7 @@ perfs="$(pick perf)"
 # ── --notes: cleaned, review-ready bullet draft ────────────────────────
 if [[ "$NOTES" -eq 1 ]]; then
   # Internal / infra changes users don't care about: drop from release notes.
-  internal='sentry|metro|git-crypt|git crypt|\beas\b|\bci\b|\bcd\b|workflow|pipeline|bump|rollover|dependabot|\bdeps?\b|dependenc|lockfile|lint|format|tsconfig|eslint|prettier|codegen|license'
+  internal='sentry|metro|git-crypt|git crypt|\beas\b|\bci\b|\bcd\b|workflow|pipeline|bump|rollover|dependabot|\bdeps?\b|dependenc|lockfile|lint|format|tsconfig|eslint|prettier|codegen|license|store listing|metadata|screenshot'
   bullets="$(printf '%s\n%s\n%s\n%s\n' "$breaking" "$feats" "$fixes" "$perfs" \
     | sed '/^$/d' \
     | sed -E 's/^- //' \
