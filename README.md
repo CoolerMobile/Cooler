@@ -4,8 +4,10 @@
   <p>Cooler is a native mobile companion for <a href="https://coolify.io">Coolify</a>. It gives you a focused way to check infrastructure health and manage deployments from your phone without needing the full Coolify dashboard.</p>
 </div>
 
-> [!NOTE]
-> Cooler is prod-ready. The project is still evolving, and new features will continue to build on the core management experience.
+> [!TIP]
+> Cooler is now available on the [App Store](https://apps.apple.com/app/cooler-for-coolify/id6821412351)!
+>
+> The Android version is under review; if you'd like to join the Beta, contact us [directly](mailto:support@getcooler.app).
 
 ## What Cooler does
 
@@ -27,11 +29,12 @@ Cooler is designed for dependable day-to-day visibility and small operational ac
 
 ## Download
 
-The latest Android release is available from the [GitHub Releases](https://github.com/CoolerMobile/Cooler/releases) page:
+The latest release is available from the [GitHub Releases](https://github.com/CoolerMobile/Cooler/releases) page:
 
-- `Cooler-<channel>-<version>-android.apk`
+- `Cooler-<channel>-<version>-<system>.<apk|ipa>`
 
-The iOS app will be available on the App Store soon. Nightly builds are created explicitly for testing the latest changes; stable releases are also created manually by project maintainers.
+The iOS app is now available on the [App Store](https://apps.apple.com/app/cooler-for-coolify/id6821412351), and the Android version is under review.
+Nightly builds are created explicitly for testing the latest changes; stable releases are also created manually by project maintainers.
 
 ## Privacy and diagnostics
 
@@ -48,96 +51,9 @@ Common identifiers in JavaScript error text - including URLs, email addresses, I
 
 These diagnostics are used only to understand errors, prevent crashes, and improve app reliability. They are not used for advertising, analytics, profiling, or tracking, and are not linked to you. In Apple's App Privacy terminology, they are categorized as **Crash Data**, **Performance Data**, and **Other Diagnostic Data** for **App Functionality**, all **not linked to the user** and never used for tracking.
 
-## Stack
-
-- [React Native](https://reactnative.dev) and [Expo](https://expo.dev)
-- [Expo Router](https://docs.expo.dev/router/introduction) for file-based navigation
-- [TypeScript](https://www.typescriptlang.org)
-- [Expo Development Builds](https://docs.expo.dev/develop/development-builds/introduction)
-- [Expo UI](https://docs.expo.dev/versions/latest/sdk/ui/) for native platform components
-- [React Native Reanimated](https://docs.swmansion.com/react-native-reanimated/)
-- [EAS Build](https://docs.expo.dev/build/introduction/) for release artifacts
-- [Bun](https://bun.sh) for package management and scripts
-
-## Development
-
-### Requirements
-
-- [Bun](https://bun.sh)
-- The platform tooling required by Expo for Android or iOS development
-- A local or remote Coolify instance for integration work
-
-### Install dependencies
-
-```bash
-bun install
-```
-
-### Start the development server
-
-```bash
-bun run dev
-```
-
-The project uses `expo-dev-client`. Create and install a development build before opening it for the first time:
-
-```bash
-bunx expo run:android
-# or
-bunx expo run:ios
-```
-
-After the native build is installed, `bun run dev` is enough for regular JavaScript and TypeScript development.
-
-### Type-check
-
-```bash
-bunx tsc --noEmit
-```
-
-## Building release artifacts
-
-Stable releases build locally by default. This bumps and commits the version, builds the Android artifact with the local native toolchain, pushes the release commit, and publishes the GitHub Release:
-
-```bash
-bun release
-# Optional override: patch, minor, major, or an exact x.y.z version
-bun release minor
-```
-
-Use EAS cloud builds when the local toolchains are unavailable or unwanted:
-
-```bash
-bun release --eas
-bun release --eas minor
-```
-
-Nightly releases are explicit and follow the same local/EAS and version-bump rules:
-
-```bash
-bun release --nightly
-bun release --nightly --eas
-# Version overrides can be combined with either form
-bun release --nightly --eas patch
-```
-
-With `--eas`, the local command only pushes the selected branch and dispatches `.github/workflows/release.yml`. The workflow bumps and commits the version, queues an Android EAS build, downloads its artifact, and publishes the GitHub Release. Nightly releases are prereleases and are never scheduled automatically.
-
-The Android build is retried at most once if it fails. Release profiles produce installable `.apk` files named `Cooler-<channel>-<version>-android.apk`. Cloud builds require the repository's `EXPO_TOKEN` secret and EAS signing credentials; local builds require locally configured signing credentials.
-
-### Submitting to TestFlight
-
-iOS submissions (`--ios --submit`) upload the `.ipa` straight to App Store Connect with [`asc`](https://asccli.sh), the same way for local and EAS builds, so they never wait in a build service queue. The shared step is `scripts/submit-ios.ts`, which can also upload an existing build:
-
-```bash
-bun scripts/submit-ios.ts artifacts/Cooler-release-1.3.4-ios.ipa
-```
-
-Locally it uses the signed-in `asc` profile (`asc auth login`). The EAS workflow authenticates with an App Store Connect API key stored as the repository secrets `ASC_KEY_ID`, `ASC_ISSUER_ID`, and `ASC_PRIVATE_KEY_B64` (the base64-encoded `.p8` file).
-
 ## Contributing
 
-Contributions and bug reports are welcome. For a large change, open an issue first so implementation decisions and scope can be aligned before work begins.
+Read the [Contributing Guidelines](CONTRIBUTING.md) before doing any of the following:
 
 1. Fork the repository and create a focused branch.
 2. Keep each pull request limited to one feature or fix.
