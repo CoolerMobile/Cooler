@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
 import { api, connect, json, PlayApiError, readPackageName } from "./play-api"
+import { readReleaseNotes } from "./release-notes"
 
 /**
  * releases the bundle eas submit just uploaded to the internal track on every
@@ -8,18 +9,23 @@ import { api, connect, json, PlayApiError, readPackageName } from "./play-api"
  *
  * internal testing gets it rolled out, production gets it sent for review (play
  * sends committed production changes for review unless managed publishing is on);
- * the release notes are the app store what's new from store.config.json
+ * the release notes are the reviewed what's new from store.config.json
  *
  * an app that was never published only accepts draft releases, so the release
  * falls back to drafts there and the rollout is finished in play console
  *
- * usage: bun scripts/play-release.ts [--tracks internal,production] [--dry-run]
+ * --notes-only adds the release notes to the newest release already on each
+ * track and keeps its status, which is how every upload gets its notes
+ *
+ * usage: bun scripts/play-release.ts [--tracks internal,production] [--notes-only] [--dry-run]
  */
 
 const root = join(import.meta.dir, "..")
 
 // play caps release notes per language
 const releaseNotesLimit = 500
+
+const usage = "Usage: bun scripts/play-release.ts [--tracks internal,production] [--notes-only] [--dry-run]"
 
 /**
  * stops with a message
@@ -31,30 +37,28 @@ const fail = (message: string): never => {
   process.exit(1)
 }
 
-type Release = { name?: string; versionCodes?: string[]; status?: string }
+type Release = {
+  name?: string
+  versionCodes?: string[]
+  status?: string
+  releaseNotes?: { language: string; text: string }[]
+  [key: string]: unknown
+}
 type Track = { track: string; releases?: Release[] }
 
 const args = Bun.argv.slice(2)
 const dryRun = args.includes("--dry-run")
+const notesOnly = args.includes("--notes-only")
 const tracksIndex = args.indexOf("--tracks")
-const tracks = (tracksIndex >= 0 ? args[tracksIndex + 1] ?? "" : "internal,production").split(",").filter(Boolean)
-if (!tracks.length) fail("Usage: bun scripts/play-release.ts [--tracks internal,production] [--dry-run]")
+const tracks = (tracksIndex >= 0 ? (args[tracksIndex + 1] ?? "") : "internal,production").split(",").filter(Boolean)
+if (!tracks.length) fail(usage)
 
 const app = JSON.parse(readFileSync(join(root, "app.json"), "utf8"))
 const version: string = app.expo.version
 
-/**
- * reads the what's new from store.config.json, trimmed to play's limit
- *
- * @returns {string | undefined} release notes, when there are any
- */
-const readReleaseNotes = (): string | undefined => {
-  const storeConfig = JSON.parse(readFileSync(join(root, "store.config.json"), "utf8"))
-  const info: Record<string, { releaseNotes?: string }> = storeConfig.apple?.info ?? {}
-  const notes = (info["en-US"]?.releaseNotes ?? Object.values(info)[0]?.releaseNotes ?? "").trim()
-  if (!notes) return undefined
-  return notes.length > releaseNotesLimit ? `${notes.slice(0, releaseNotesLimit - 1).trimEnd()}…` : notes
-}
+const releaseNotes = readReleaseNotes(releaseNotesLimit)
+const notesField = releaseNotes ? { releaseNotes: [{ language: "en-US", text: releaseNotes }] } : {}
+if (notesOnly && !releaseNotes) fail("No release notes in store.config.json to add.")
 
 let packageName = ""
 let call: Awaited<ReturnType<typeof connect>>
@@ -65,55 +69,98 @@ try {
   fail((error as Error).message)
 }
 
-const releaseNotes = readReleaseNotes()
+/**
+ * finds the newest version code in a track's releases
+ *
+ * @param track play track
+ *
+ * @returns {number | undefined} version code, when the track has one
+ */
+const newestVersionCode = (track: Track): number | undefined => {
+  const codes = (track.releases ?? []).flatMap((entry) => entry.versionCodes ?? []).map(Number)
+  return codes.length ? Math.max(...codes) : undefined
+}
 
 /**
- * puts the latest internal bundle on every requested track in one edit
+ * runs one edit and commits it, or validates and discards it on a dry run
  *
- * @param status play release status, completed or draft
+ * @param change edits the open edit at base
  *
- * @returns {Promise<string>} the released version code
+ * @returns {Promise<T>} what change returned
  */
-const release = async (status: "completed" | "draft"): Promise<string> => {
+const inEdit = async <T>(change: (base: string) => Promise<T>): Promise<T> => {
   const edit = await call<{ id: string }>(`${api}/${packageName}/edits`, { method: "POST" })
   const base = `${api}/${packageName}/edits/${edit.id}`
 
   try {
-    // eas submit uploads to the internal track, so its newest bundle is this release
-    const internal = await call<Track>(`${base}/tracks/internal`)
-    const versionCodes = (internal.releases ?? []).flatMap((entry) => entry.versionCodes ?? [])
-    if (!versionCodes.length) throw Error("No bundle on the internal track. Submit one first with scripts/submit-android.ts.")
-    const versionCode = versionCodes.map(Number).reduce((a, b) => Math.max(a, b)).toString()
-
-    for (const track of tracks) {
-      await call(
-        `${base}/tracks/${track}`,
-        json("PUT", {
-          track,
-          releases: [
-            {
-              name: version,
-              versionCodes: [versionCode],
-              status,
-              ...(releaseNotes ? { releaseNotes: [{ language: "en-US", text: releaseNotes }] } : {}),
-            },
-          ],
-        })
-      )
-    }
-
+    const result = await change(base)
     if (dryRun) {
       await call(`${base}:validate`, { method: "POST" })
       await call(base, { method: "DELETE" })
     } else {
       await call(`${base}:commit`, { method: "POST" })
     }
-    return versionCode
+    return result
   } catch (error) {
     // never leave a half built edit behind
     await call(base, { method: "DELETE" }).catch(() => undefined)
     throw error
   }
+}
+
+/**
+ * puts the latest internal bundle on every requested track
+ *
+ * @param status play release status, completed or draft
+ *
+ * @returns {Promise<number>} the released version code
+ */
+const release = (status: "completed" | "draft"): Promise<number> =>
+  inEdit(async (base) => {
+    // eas submit uploads to the internal track, so its newest bundle is this release
+    const versionCode = newestVersionCode(await call<Track>(`${base}/tracks/internal`))
+    if (!versionCode) throw Error("No bundle on the internal track. Submit one first with scripts/submit-android.ts.")
+
+    for (const track of tracks) {
+      await call(
+        `${base}/tracks/${track}`,
+        json("PUT", { track, releases: [{ name: version, versionCodes: [String(versionCode)], status, ...notesField }] })
+      )
+    }
+    return versionCode
+  })
+
+/**
+ * adds the release notes to the newest release on every requested track, keeping
+ * its status and every other field
+ *
+ * @returns {Promise<string[]>} one summary line per track
+ */
+const addNotes = (): Promise<string[]> =>
+  inEdit(async (base) => {
+    const summary: string[] = []
+    for (const name of tracks) {
+      const track = await call<Track>(`${base}/tracks/${name}`)
+      const versionCode = newestVersionCode(track)
+      const releases = track.releases ?? []
+      const index = releases.findIndex((entry) => (entry.versionCodes ?? []).map(Number).includes(versionCode ?? -1))
+      if (index < 0) throw Error(`No release on the ${name} track to add notes to.`)
+
+      releases[index] = { ...releases[index], ...notesField }
+      await call(`${base}/tracks/${name}`, json("PUT", { track: name, releases }))
+      summary.push(`${name}: ${versionCode} (${releases[index].status})`)
+    }
+    return summary
+  })
+
+if (notesOnly) {
+  try {
+    const summary = await addNotes()
+    console.log(`${dryRun ? "Dry run: " : ""}Release notes added on ${summary.join(", ")}.`)
+  } catch (error) {
+    fail((error as Error).message)
+  }
+  process.exit(0)
 }
 
 try {

@@ -489,6 +489,9 @@ jobs:
       - name: Submit bundle
         env:
           DRY_RUN: ${{ inputs.dry_run }}
+          # optional, adds the release notes eas submit can't set; without it the
+          # upload still goes through and the notes step only warns
+          GOOGLE_PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON }}
         run: |
           set -euo pipefail
 

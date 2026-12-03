@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from "node:fs"
 import { join, resolve } from "node:path"
+import { readReleaseNotes } from "./release-notes"
 
 /**
  * sends an uploaded ios build to every testflight group and to app store review
@@ -74,9 +75,7 @@ const version = readPlist("CFBundleShortVersionString")
 const buildNumber = readPlist("CFBundleVersion")
 
 // what to test reuses the reviewed what's new
-const storeConfig = JSON.parse(readFileSync(join(root, "store.config.json"), "utf8"))
-const info: Record<string, { releaseNotes?: string }> = storeConfig.apple?.info ?? {}
-const notes = (info["en-US"]?.releaseNotes ?? "").trim()
+const notes = readReleaseNotes()
 
 type BetaGroup = { id: string; attributes: { name: string; hasAccessToAllBuilds?: boolean } }
 

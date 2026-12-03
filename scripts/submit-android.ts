@@ -1,5 +1,7 @@
 import { existsSync, readFileSync } from "node:fs"
 import { join, resolve } from "node:path"
+import { hasServiceAccount } from "./play-api"
+import { readReleaseNotes } from "./release-notes"
 
 /**
  * uploads an android app bundle to google play
@@ -8,7 +10,9 @@ import { join, resolve } from "node:path"
  * or on eas; it goes through eas submit, which authenticates with the google
  * service account key assigned to the app on expo
  *
- * the track and release status come from submit.production.android in eas.json
+ * the track and release status come from submit.production.android in eas.json;
+ * the release notes in store.config.json are added afterwards through the play
+ * api (scripts/play-release.ts --notes-only), keeping the release status
  *
  * auth is eas's own: the signed-in eas account locally, or EXPO_TOKEN in ci
  *
@@ -61,4 +65,21 @@ const upload = Bun.spawnSync(
 )
 if (!upload.success) fail(`Uploading ${aab} to Google Play failed.`)
 
-console.log(`Uploaded to Google Play on the ${track} track. Finish or promote the release in Play Console.`)
+console.log(`Uploaded to Google Play on the ${track} track.`)
+
+// eas submit can't set release notes, so the reviewed ones are added through the
+// play api; without notes or a play key (ci has none yet) the upload still stands
+if (!readReleaseNotes()) {
+  console.warn("No release notes in store.config.json, the release has none.")
+} else if (!hasServiceAccount()) {
+  console.warn("No Play service account key here, so the release notes were not added. Add them in Play Console.")
+} else {
+  const notes = Bun.spawnSync(["bun", "scripts/play-release.ts", "--tracks", track!, "--notes-only"], {
+    cwd: root,
+    stdout: "inherit",
+    stderr: "inherit",
+  })
+  if (!notes.success) fail("The bundle was uploaded, but adding its release notes failed.")
+}
+
+console.log("Finish or promote the release in Play Console.")

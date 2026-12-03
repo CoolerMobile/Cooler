@@ -42,6 +42,22 @@ export const readPackageName = (): string => {
 }
 
 /**
+ * where the play service account key file is expected
+ *
+ * @returns {string} key path
+ */
+const serviceAccountPath = (): string =>
+  process.env.GOOGLE_PLAY_SERVICE_ACCOUNT ?? join(homedir(), ".config", "cooler", "play-service-account.json")
+
+/**
+ * checks whether a play service account key is available
+ *
+ * @returns {boolean} true when connect can sign in
+ */
+export const hasServiceAccount = (): boolean =>
+  Boolean(process.env.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON) || existsSync(serviceAccountPath())
+
+/**
  * loads the play service account key
  *
  * @returns {ServiceAccount} key
@@ -51,7 +67,7 @@ const loadServiceAccount = (): ServiceAccount => {
   const inline = process.env.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON
   if (inline) return JSON.parse(inline)
 
-  const path = process.env.GOOGLE_PLAY_SERVICE_ACCOUNT ?? join(homedir(), ".config", "cooler", "play-service-account.json")
+  const path = serviceAccountPath()
   if (!existsSync(path)) {
     throw Error(
       `No Play service account key at ${path}. Set GOOGLE_PLAY_SERVICE_ACCOUNT to its path ` +
