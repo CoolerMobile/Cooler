@@ -23,9 +23,9 @@ on:
           - both
 
       submit:
-        description: Submit iOS to TestFlight and Android to Google Play
+        description: Submit iOS to TestFlight and Android to Google Play (ignored for nightly)
         required: true
-        default: false
+        default: true
         type: boolean
 
       push_metadata:
@@ -119,13 +119,13 @@ jobs:
         run: |
           set -euo pipefail
 
+          # submitting is the default, nightlies just skip it
           if [[ "$SUBMIT" == "true" && "$CHANNEL" != "release" ]]; then
-            echo "Nightly builds are not submitted to app stores." >&2
-            exit 1
+            echo "Nightly builds are not submitted to app stores; submit is ignored."
           fi
 
-          if [[ "$PUSH_METADATA" == "true" && "$SUBMIT" != "true" ]]; then
-            echo "push_metadata requires submit=true (store metadata pushes alongside the iOS submission)." >&2
+          if [[ "$PUSH_METADATA" == "true" && ( "$SUBMIT" != "true" || "$CHANNEL" != "release" ) ]]; then
+            echo "push_metadata requires a submitted release (submit=true on the release channel)." >&2
             exit 1
           fi
 
@@ -178,7 +178,8 @@ jobs:
             else
               add_target android "$channel" apk
 
-              if [[ "$DISPATCH_SUBMIT" == "true" ]]; then
+              # the play bundle is only built for a submitted release, never a nightly
+              if [[ "$DISPATCH_SUBMIT" == "true" && "$channel" == "release" ]]; then
                 add_target android production aab
               fi
             fi
