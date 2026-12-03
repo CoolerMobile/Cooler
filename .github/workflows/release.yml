@@ -460,11 +460,20 @@ jobs:
       - build
     runs-on: ubuntu-latest
 
+    # optional play key: with it the bundle goes up through fastlane supply with
+    # its release notes, without it eas submit uploads it without notes
+    env:
+      GOOGLE_PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON }}
+
     steps:
       - name: Check out prepared source
         uses: actions/checkout@v5
         with:
           ref: ${{ needs.prepare.outputs.sha }}
+
+      - name: Install fastlane
+        if: env.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON != '' && !inputs.dry_run
+        run: sudo gem install fastlane --no-document
 
       - name: Download Android app bundle
         uses: actions/download-artifact@v4
@@ -477,7 +486,7 @@ jobs:
         with:
           bun-version: latest
 
-      # eas submit uses the google service account key assigned to the app on expo
+      # the eas submit fallback uses the google service account key assigned on expo
       - name: Set up Expo and EAS
         uses: expo/expo-github-action@v8
         with:
@@ -490,9 +499,6 @@ jobs:
       - name: Submit bundle
         env:
           DRY_RUN: ${{ inputs.dry_run }}
-          # optional, adds the release notes eas submit can't set; without it the
-          # upload still goes through and the notes step only warns
-          GOOGLE_PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON }}
         run: |
           set -euo pipefail
 
