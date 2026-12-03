@@ -159,11 +159,15 @@ const draftOnly = (error: unknown): boolean => error instanceof PlayError && /dr
  */
 const stageMetadata = (): { path: string; cleanup: () => void } => {
   const path = mkdtempSync(join(tmpdir(), "cooler-play-"))
-  cpSync(metadata, path, { recursive: true })
+
+  // supply treats every folder as a language, so only real locales are copied
+  // (a stray empty folder, which git never shows, is enough to fail the upload)
+  const locales = localesIn(metadata)
+  for (const locale of locales) cpSync(join(metadata, locale), join(path, locale), { recursive: true })
 
   const notes = readReleaseNotes(releaseNotesLimit)
   if (notes) {
-    for (const locale of localesIn(path)) {
+    for (const locale of locales) {
       mkdirSync(join(path, locale, "changelogs"), { recursive: true })
       writeFileSync(join(path, locale, "changelogs", "default.txt"), notes)
     }
