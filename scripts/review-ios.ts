@@ -103,10 +103,9 @@ run([
   "testflight",
   "--app",
   appId!,
+  // asc only takes --version with --ipa, the build number picks the build here
   "--build-number",
   buildNumber,
-  "--version",
-  version,
   "--wait",
   "--timeout",
   "60m",
@@ -116,7 +115,11 @@ run([
   "table",
 ])
 
-// app store: gate on validation, then submit this build
+// app store: attach this build, gate on validation (which needs the build
+// attached), then submit
+console.log(`Attaching build ${buildNumber} to App Store version ${version}...`)
+run(["asc", "versions", "attach-build", "--app", appId!, "--version", version, "--build-number", buildNumber, "--output", "table"])
+
 console.log(`Validating App Store version ${version}...`)
 run(["asc", "validate", "--app", appId!, "--version", version, "--platform", "IOS", "--ipa", ipa, "--output", "table"])
 
