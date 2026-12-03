@@ -60,10 +60,13 @@ const usage = [
   "offering to push unpushed commits (or fast-forward a branch that is behind).",
   "Set PREFLIGHT_YES=1 to accept those offers without a prompt.",
   "",
-  "Store metadata is pushed only on demand: add --push-metadata to a store submission",
-  "(--submit). For iOS, the \"What's New\" is shown for review and must be confirmed",
-  "before building. It reuses releaseNotes from store.config.json if set, else drafts",
-  "them from commits. Set WHATS_NEW_YES=1 to skip the prompt (non-interactive).",
+  "Release notes go with every store submission (--submit): the \"What's New\" is shown",
+  "for review and must be confirmed before building, then becomes the TestFlight What to",
+  "Test, the Google Play release notes and, with --push-metadata, the App Store What's",
+  "New. It reuses releaseNotes from store.config.json if edited since the last release,",
+  "else drafts them from commits. Set WHATS_NEW_YES=1 to skip the prompt (non-interactive).",
+  "",
+  "Store listings are pushed only on demand: add --push-metadata to a store submission.",
   "For Android, the Google Play listing (scripts/play-store.ts) is validated with a dry",
   "run before building and pushed after the bundle is submitted. With --eas it is",
   "pushed from this machine at dispatch, since CI has no Play key.",
@@ -459,11 +462,30 @@ const pushGooglePlayListing = () => {
   console.log("Store listing synced to Google Play.")
 }
 
-// ── App Store "What's New": generate (or reuse), SHOW, and confirm ──
-// Only when metadata will actually be pushed (--push-metadata) for a store-submitted
-// iOS release — there is no point reviewing notes we are not going to publish. Reuses
-// existing releaseNotes in store.config.json if present (e.g. notes already polished by
-// the app-store-submit skill); otherwise drafts them from commits. No em-dashes.
+/**
+ * reads the release notes store.config.json had at a git reference
+ *
+ * @param reference git tag or commit
+ * @param locale store locale
+ *
+ * @returns {string} release notes, empty when there were none
+ */
+const releaseNotesAt = (reference: string, locale: string): string => {
+  const result = Bun.spawnSync(["git", "show", `${reference}:store.config.json`], { cwd: root, stdout: "pipe", stderr: "ignore" })
+  if (!result.success) return ""
+  try {
+    return (JSON.parse(result.stdout.toString()).apple?.info?.[locale]?.releaseNotes ?? "").trim()
+  } catch {
+    return ""
+  }
+}
+
+// ── "What's New": generate (or reuse), SHOW, and confirm ──
+// Runs for every store submission: the same notes become the App Store What's New,
+// the TestFlight What to Test and the Google Play release notes. Reuses releaseNotes
+// in store.config.json only when they were edited since the last release (e.g. notes
+// polished by the app-store-submit skill), since the release commit keeps the previous
+// release's notes; otherwise drafts them from commits. No em-dashes.
 // Returns whether store.config.json was modified (so the --eas path can commit it).
 // Aborts the whole run (exit 0) if the notes are not approved.
 const reviewWhatsNew = (): { wroteStoreConfig: boolean } => {
@@ -497,21 +519,25 @@ const reviewWhatsNew = (): { wroteStoreConfig: boolean } => {
   let source: string
   let wroteStoreConfig = false
 
-  if (existing) {
+  const reference = latestReleaseReference()
+
+  // notes left over from the previous release are stale, only reuse edited ones
+  const previous = reference ? releaseNotesAt(reference, primaryLocale) : ""
+
+  if (existing && existing !== previous) {
     notes = stripDashes(existing)
     source = `existing store.config.json (${primaryLocale})`
   } else {
-    const reference = latestReleaseReference()
     const range = reference ? `${reference}..HEAD` : "HEAD"
     const script = join(root, ".claude", "skills", "app-store-submit", "whats-new.sh")
-    notes = stripDashes(run("bash", [script, "--notes", range], true).trim())
+    notes = stripDashes(run("bash", [script, "--notes", range], true).trim()) || "Bug fixes and improvements."
     for (const locale of locales) info[locale] = { ...info[locale], releaseNotes: notes }
     writeFileSync(storeConfigPath, `${JSON.stringify(storeConfig, null, 2)}\n`)
     wroteStoreConfig = true
     source = `generated from commits (${range})`
   }
 
-  console.log(`\n===== App Store "What's New"  [${source}] =====\n`)
+  console.log(`\n===== Release notes ("What's New")  [${source}] =====\n`)
   console.log(notes)
   console.log(`\n==============================================\n`)
 
@@ -567,11 +593,12 @@ if (useEas) {
   const pushMetadataRemote = pushMetadata && workflowSubmit && platform !== "android"
 
   // Review the What's New here in the terminal BEFORE dispatching to CI, then
-  // commit store.config.json so the CI run (which checks out this branch) pushes
-  // exactly what you saw. CI itself has no interactive prompt. We commit whenever
-  // the file has uncommitted content — whether reviewWhatsNew regenerated it or it
-  // was just never tracked — otherwise the CI metadata job would not see it.
-  if (pushMetadataRemote && platforms.includes("ios")) {
+  // commit store.config.json so the CI run (which checks out this branch) uses
+  // exactly what you saw for every store's notes. CI itself has no interactive
+  // prompt. We commit whenever the file has uncommitted content, whether
+  // reviewWhatsNew regenerated it or it was just never tracked, otherwise CI
+  // would not see it.
+  if (workflowSubmit) {
     reviewWhatsNew()
 
     run("git", ["add", "store.config.json"])
@@ -582,7 +609,7 @@ if (useEas) {
 
     // diff --cached --quiet exits non-zero when there are staged changes to commit.
     if (!staged.success) {
-      run("git", ["commit", "-m", "chore: update App Store What's New"])
+      run("git", ["commit", "-m", "chore: update release notes"])
     }
   }
 
@@ -631,8 +658,8 @@ if (useEas) {
 
 // Local build path: review the What's New before building. (The --eas path above
 // already reviewed and committed it before dispatching to CI.)
-// google play release notes reuse the what's new too, so --review always reviews it
-if (submit && pushMetadata && (platforms.includes("ios") || review)) {
+// every store submission carries the notes, so they are always reviewed first
+if (submit) {
   reviewWhatsNew()
 }
 
