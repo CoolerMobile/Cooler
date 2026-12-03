@@ -23,7 +23,8 @@
         "promoText": "Because self-hosting from your phone shouldn't feel like wrestling a desktop web dashboard.",
         "title": "Cooler for Coolify",
         "subtitle": "Coolify, in your pocket.",
-        "privacyPolicyUrl": "https://getcooler.app/legal/privacy"
+        "privacyPolicyUrl": "https://getcooler.app/legal/privacy",
+        "releaseNotes": "• The Logs button on resource details now matches the rest of the app, and shows clearly when a resource is not running.\n• Bug fixes and stability improvements."
       }
     },
     "categories": [
