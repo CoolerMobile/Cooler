@@ -1,7 +1,6 @@
-import { createSign } from "node:crypto"
 import { existsSync, readdirSync, readFileSync } from "node:fs"
-import { homedir } from "node:os"
 import { extname, join } from "node:path"
+import { api, connect, json, readPackageName, uploadApi } from "./play-api"
 
 /**
  * pushes the google play store listing from metadata/android
@@ -27,8 +26,6 @@ import { extname, join } from "node:path"
 
 const root = join(import.meta.dir, "..")
 const metadata = join(root, "metadata", "android")
-const api = "https://androidpublisher.googleapis.com/androidpublisher/v3/applications"
-const uploadApi = "https://androidpublisher.googleapis.com/upload/androidpublisher/v3/applications"
 
 /**
  * stops with a message
@@ -50,7 +47,6 @@ type Metadata = {
   listings: Record<string, Listing>
 }
 
-type ServiceAccount = { client_email: string; private_key: string; token_uri?: string }
 
 const args = new Set(Bun.argv.slice(2))
 const dryRun = args.delete("--dry-run")
@@ -67,63 +63,14 @@ if (push("--data-safety") && !existsSync(dataSafetyCsv)) {
 }
 
 // the package the eas submit profile ships, read from app.json so the two never drift
-const app = JSON.parse(readFileSync(join(root, "app.json"), "utf8"))
-const packageName: string | undefined = app.expo?.android?.package
-if (!packageName) fail("No android.package in app.json.")
-
-/**
- * loads the play service account key
- *
- * @returns {ServiceAccount} key
- */
-const loadServiceAccount = (): ServiceAccount => {
-  // inline json wins, so an unused stale path never blocks it
-  const inline = process.env.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON
-  if (inline) return JSON.parse(inline)
-
-  const path = process.env.GOOGLE_PLAY_SERVICE_ACCOUNT ?? join(homedir(), ".config", "cooler", "play-service-account.json")
-  if (!existsSync(path)) {
-    fail(
-      `No Play service account key at ${path}. Set GOOGLE_PLAY_SERVICE_ACCOUNT to its path ` +
-        "(or GOOGLE_PLAY_SERVICE_ACCOUNT_JSON to its contents)."
-    )
-  }
-  return JSON.parse(readFileSync(path, "utf8"))
+let packageName = ""
+let playCall: Awaited<ReturnType<typeof connect>>
+try {
+  packageName = readPackageName()
+  playCall = await connect()
+} catch (error) {
+  fail((error as Error).message)
 }
-
-/**
- * exchanges a signed jwt for an access token
- *
- * @param key service account key
- *
- * @returns {Promise<string>} oauth access token
- */
-const authenticate = async (key: ServiceAccount): Promise<string> => {
-  const tokenUri = key.token_uri ?? "https://oauth2.googleapis.com/token"
-  const now = Math.floor(Date.now() / 1000)
-  const encode = (value: object) => Buffer.from(JSON.stringify(value)).toString("base64url")
-  const unsigned = `${encode({ alg: "RS256", typ: "JWT" })}.${encode({
-    iss: key.client_email,
-    scope: "https://www.googleapis.com/auth/androidpublisher",
-    aud: tokenUri,
-    iat: now,
-    exp: now + 3600,
-  })}`
-  const signature = createSign("RSA-SHA256").update(unsigned).sign(key.private_key).toString("base64url")
-
-  const response = await fetch(tokenUri, {
-    method: "POST",
-    headers: { "Content-Type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams({
-      grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer",
-      assertion: `${unsigned}.${signature}`,
-    }),
-  })
-  if (!response.ok) fail(`Google rejected the service account (${response.status}): ${await response.text()}`)
-  return ((await response.json()) as { access_token: string }).access_token
-}
-
-const token = await authenticate(loadServiceAccount())
 
 /**
  * calls the publishing api and fails loudly on errors
@@ -133,17 +80,8 @@ const token = await authenticate(loadServiceAccount())
  *
  * @returns {Promise<T>} parsed json body, or an empty object
  */
-const call = async <T = Record<string, unknown>>(url: string, init: RequestInit = {}): Promise<T> => {
-  const response = await fetch(url, {
-    ...init,
-    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json", ...init.headers },
-  })
-  const text = await response.text()
-  if (!response.ok) fail(`${init.method ?? "GET"} ${url.replace(/\?.*/, "")} failed (${response.status}): ${text}`)
-  return (text ? JSON.parse(text) : {}) as T
-}
-
-const json = (method: string, body: unknown): RequestInit => ({ method, body: JSON.stringify(body) })
+const call = <T = Record<string, unknown>>(url: string, init: RequestInit = {}): Promise<T> =>
+  playCall<T>(url, init).catch((error: Error) => fail(error.message))
 
 /**
  * lists the image files for one play image type
