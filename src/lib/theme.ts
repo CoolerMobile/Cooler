@@ -64,6 +64,33 @@ export const THEME = {
   },
 };
 
+/**
+ * app accent color, used to tint native controls
+ */
+export const ACCENT: Record<"light" | "dark", string> = {
+  light: "#008080",
+  dark: "#e91e63",
+};
+
+/**
+ * screen background as hex, for native views that can't read the css variables
+ */
+export const BACKGROUND: Record<"light" | "dark", string> = {
+  light: "#ffffff",
+  dark: "#0a0a0a",
+};
+
+/**
+ * status colors for native views, matching the emerald, amber and red tailwind shades
+ */
+export const STATUS_COLORS: Record<
+  "light" | "dark",
+  Record<"success" | "warning" | "danger" | "neutral", string>
+> = {
+  light: { success: "#059669", warning: "#d97706", danger: "#dc2626", neutral: "#737373" },
+  dark: { success: "#34d399", warning: "#fbbf24", danger: "#f87171", neutral: "#a3a3a3" },
+};
+
 export const NAV_THEME: Record<"light" | "dark", Theme> = {
   light: {
     ...DefaultTheme,
