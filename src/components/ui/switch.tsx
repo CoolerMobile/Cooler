@@ -1,37 +1,23 @@
-import { cn } from "@/lib/utils";
-import * as SwitchPrimitives from "@rn-primitives/switch";
-import { Platform } from "react-native";
+import { NativeHost } from "@/components/native/host"
+import { Switch as NativeSwitch } from "@expo/ui"
 
-function Switch({
-  className,
-  ...props
-}: React.ComponentProps<typeof SwitchPrimitives.Root>) {
-  return (
-    <SwitchPrimitives.Root
-      className={cn(
-        "flex h-[1.15rem] w-8 shrink-0 flex-row items-center rounded-full border border-transparent shadow-sm shadow-black/5",
-        Platform.select({
-          web: "focus-visible:border-ring focus-visible:ring-ring/50 peer inline-flex outline-none transition-all focus-visible:ring-[3px] disabled:cursor-not-allowed",
-        }),
-        props.checked ? "bg-primary" : "bg-input dark:bg-input/80",
-        props.disabled && "opacity-50",
-        className,
-      )}
-      {...props}
-    >
-      <SwitchPrimitives.Thumb
-        className={cn(
-          "bg-background size-4 rounded-full",
-          Platform.select({
-            web: "pointer-events-none block ring-0 transition-transform",
-          }),
-          props.checked
-            ? "dark:bg-primary-foreground translate-x-3.5"
-            : "dark:bg-foreground translate-x-0",
-        )}
-      />
-    </SwitchPrimitives.Root>
-  );
+type SwitchProps = {
+  checked: boolean
+  onCheckedChange: (checked: boolean) => void
+  disabled?: boolean
 }
 
-export { Switch };
+/**
+ * native switch, a swiftui toggle on ios and a material switch on android
+ *
+ * standalone, for use outside of a native form
+ */
+function Switch({ checked, onCheckedChange, disabled }: SwitchProps) {
+  return (
+    <NativeHost matchContents>
+      <NativeSwitch value={checked} onValueChange={onCheckedChange} disabled={disabled} />
+    </NativeHost>
+  )
+}
+
+export { Switch }

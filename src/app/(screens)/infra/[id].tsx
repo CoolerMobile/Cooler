@@ -28,7 +28,6 @@ import {
 } from "lucide-react-native"
 import { useState } from "react"
 import { Alert, Pressable, SectionList, TextInput, View } from "react-native"
-import { Dialog, DialogClose, DialogContent, DialogFooter, DialogTitle } from "@/components/ui/dialog"
 
 type ParsedData =
   | { type: "servers"; params: ServerData[] }
@@ -196,7 +195,6 @@ export default function Infra() {
   const [searchQuery, setSearchQuery] = useState("")
   const [openSwipeItemId, setOpenSwipeItemId] = useState<string | null>(null)
   const [serverIdBeingEdited, setServerIdBeingEdited] = useState<string | null>(null)
-  const [serverIdPendingRemoval, setServerIdPendingRemoval] = useState<string | null>(null)
   const [isRemovingServer, setIsRemovingServer] = useState(false)
 
   const serverBeingEdited = servers.find((server) => server.id === serverIdBeingEdited) ?? null
@@ -316,12 +314,29 @@ export default function Infra() {
   const openDetails = (type: ParsedData["type"], itemId: string) =>
     router.navigate({ pathname: "/(screens)/(resources)/[id]", params: { id: itemId, type } })
 
+  /**
+   * ask before removing a server, listing the local data that goes with it
+   *
+   * @param server server to remove
+   */
+  const confirmRemoveServer = (server: ServerData) => {
+    const lostData = ["Overall configuration", "Scheduled deployments", "Notification rules", "API token"]
+
+    Alert.alert(
+      `Remove ${server.nickname}?`,
+      `If you remove this server, its local data will be lost:\n\n${lostData.join("\n")}`,
+      [
+        { text: "Cancel", style: "cancel" },
+        { text: "Remove", style: "destructive", onPress: () => void handleRemoveServer(server.id) },
+      ]
+    )
+  }
+
   const handleRemoveServer = async (serverId: string) => {
     if (isRemovingServer) return
 
     const server = useDataStore.getState().servers.find((item) => item.id === serverId)
     if (!server) {
-      setServerIdPendingRemoval(null)
       Alert.alert("Server unavailable", "This server has already been removed.")
       return
     }
@@ -331,7 +346,6 @@ export default function Infra() {
       await deleteNotificationsForServer(serverId)
       useDeploymentStore.getState().removeServerData(serverId, server.nickname)
       useDataStore.getState().removeServerData(serverId)
-      setServerIdPendingRemoval(null)
       setOpenSwipeItemId(null)
       Alert.alert("Server removed", `${server.nickname} and its local data were removed.`)
     } catch (error) {
@@ -364,9 +378,6 @@ export default function Infra() {
 
         if (matchingServers.length === 0) return <EmptyList searching={Boolean(normalizedSearch)} />
 
-        const serverPendingRemoval = servers.find((server) => server.id === serverIdPendingRemoval)
-        const lostData = ["Overall configuration", "Scheduled deployments", "Notification rules", "API token"]
-
         return (
           <>
             <DataList
@@ -395,7 +406,7 @@ export default function Infra() {
                       variant: "destructive",
                       accessibilityLabel: `Remove ${item.nickname}`,
                       side: "right",
-                      onPress: () => setServerIdPendingRemoval(item.id),
+                      onPress: () => confirmRemoveServer(item),
                     },
                   ]}
                   onSwipeOpenChange={(isOpen) =>
@@ -415,41 +426,6 @@ export default function Infra() {
               }}
               server={serverBeingEdited}
             />
-
-            <Dialog
-              open={Boolean(serverPendingRemoval)}
-              onOpenChange={(open) => {
-                if (!open && !isRemovingServer) setServerIdPendingRemoval(null)
-              }}>
-              <DialogContent>
-                <DialogTitle>
-                  <Text>Remove {serverPendingRemoval?.nickname}?</Text>
-                </DialogTitle>
-                <Text>If you remove this server, its local data will be lost:</Text>
-                <View className="gap-2 pt-4">
-                  {lostData.map((item) => (
-                    <Text key={item}>- {item}</Text>
-                  ))}
-                </View>
-
-                <DialogFooter className="flex flex-row justify-end gap-2">
-                  <DialogClose asChild>
-                    <Button variant="secondary" disabled={isRemovingServer}>
-                      <Text>Cancel</Text>
-                    </Button>
-                  </DialogClose>
-
-                  <Button
-                    variant="destructive"
-                    disabled={!serverPendingRemoval || isRemovingServer}
-                    onPress={() => {
-                      if (serverPendingRemoval) void handleRemoveServer(serverPendingRemoval.id)
-                    }}>
-                    <Text>{isRemovingServer ? "Removing…" : "Remove"}</Text>
-                  </Button>
-                </DialogFooter>
-              </DialogContent>
-            </Dialog>
           </>
         )
       }
