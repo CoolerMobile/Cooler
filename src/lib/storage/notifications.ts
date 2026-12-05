@@ -116,6 +116,20 @@ export const getNotifications = async () => {
   )
 }
 
+/**
+ * get a single notification
+ *
+ * @param id notification id
+ *
+ * @returns the notification or null when it no longer exists
+ */
+export const getNotification = async (id: number) => {
+  await writeQueue
+
+  const storedValue = await secureStorage.getItem(entryKey(id))
+  return storedValue === null ? null : (JSON.parse(storedValue) as StoredNotification)
+}
+
 /** Permanently deletes archived notifications that can be attributed to a server. */
 export const deleteNotificationsForServer = async (serverId: string) => {
   const write = writeQueue.then(async () => {

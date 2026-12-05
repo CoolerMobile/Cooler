@@ -392,7 +392,19 @@ export const refreshDeploymentsAndNotify = async (): Promise<number> => {
             deployment.status === "success"
               ? "The deployment finished successfully."
               : `The deployment finished with status: ${deployment.status}.`,
-          data: { deploymentId: deployment.id, deploymentUuid: deployment.uuid },
+          data: {
+            deploymentId: deployment.id,
+            deploymentUuid: deployment.uuid,
+            resourceName: deployment.resourceName,
+            ...(deployment.resourceUuid ? { resourceUuid: deployment.resourceUuid } : {}),
+            eventType: `deployment_${deployment.status}`,
+            severity:
+              deployment.status === "success"
+                ? "success"
+                : deployment.status === "failed"
+                  ? "error"
+                  : "warning",
+          },
           channelId: "deployments",
         })
         state.unwatchDeployment(deployment.id)

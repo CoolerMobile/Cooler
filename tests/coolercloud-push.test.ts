@@ -70,7 +70,16 @@ describe("presentBridgeEvent", () => {
     expect(presentBridgeEvent(event())).toEqual({
       title: "Backup failed",
       body: "postgres: Database backup failed",
-      data: { errorOutput: "disk full", eventId: "evt-1", bridgeId: "br-1" },
+      data: {
+        errorOutput: "disk full",
+        resourceUuid: "db-1",
+        resourceName: "postgres",
+        resourceType: "database",
+        eventType: "coolify.backup_failed",
+        severity: "error",
+        eventId: "evt-1",
+        bridgeId: "br-1",
+      },
       channelId: "backups",
     })
   })

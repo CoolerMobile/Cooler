@@ -77,6 +77,27 @@ export const channelForEvent = (type: string): NotificationChannelId => {
 }
 
 /**
+ * build the archived data for a bridge event
+ *
+ * keeps the event metadata plus what the notifications screen needs to
+ * present it, such as its severity, type and resource
+ *
+ * @param event bridge event
+ *
+ * @returns notification data
+ */
+export const bridgeEventData = (event: BridgeEvent): Record<string, unknown> => ({
+  ...(event.resourceId ? { resourceUuid: event.resourceId } : {}),
+  ...event.metadata,
+  ...(event.resourceName ? { resourceName: event.resourceName } : {}),
+  ...(event.resourceType ? { resourceType: event.resourceType } : {}),
+  eventType: event.type,
+  severity: event.severity,
+  eventId: event.id,
+  bridgeId: event.bridgeId,
+})
+
+/**
  * build the notification content for a fetched bridge event
  *
  * the resource name leads the body unless the message already names it
@@ -93,7 +114,7 @@ export const presentBridgeEvent = (
   return {
     title: event.title,
     body: named ? `${event.resourceName}: ${event.message}` : event.message,
-    data: { ...event.metadata, eventId: event.id, bridgeId: event.bridgeId },
+    data: bridgeEventData(event),
     channelId: channelForEvent(event.type),
   }
 }

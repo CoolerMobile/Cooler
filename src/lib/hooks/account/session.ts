@@ -19,6 +19,7 @@ import {
 import { useAccountStore } from "@/lib/stores/account"
 import { useSettingsStore } from "@/lib/stores/settings"
 import { buildPushPreferences } from "@/lib/cooler-cloud/preferences"
+import { bridgeEventData } from "@/lib/cooler-cloud/push"
 import type { BridgeLink, BridgeSession, DevicePlatform } from "@/lib/types/account"
 import * as Crypto from "expo-crypto"
 import * as WebBrowser from "expo-web-browser"
@@ -312,7 +313,7 @@ const archiveBridgeEvents = async (events: bridge.BridgeEvent[]) => {
       requestId: event.id,
       title: event.title,
       body: event.message,
-      data: { eventId: event.id, bridgeId: event.bridgeId, ...event.metadata },
+      data: bridgeEventData(event),
       source: "webhook",
       delivery: "received",
     })
