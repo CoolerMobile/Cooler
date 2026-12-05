@@ -1,471 +1,256 @@
-import { SettingsAction } from "@/components/custom/settings/action";
-import { SettingsItem } from "@/components/custom/settings/item";
-import { SettingsSection } from "@/components/custom/settings/section";
-import { useDemoMode } from "@/lib/hooks/demo/mode";
-import { useBiometrics } from "@/lib/hooks/security/biometrics";
-import { useAppTheme } from "@/components/custom/theme";
-import { useSettingsStore } from "@/lib/stores/settings";
-import {
-  BedSingle,
-  Bell,
-  BellOff,
-  BookOpen,
-  CalendarClock,
-  DatabaseBackup,
-  EyeOff,
-  File,
-  FlaskConical,
-  GitFork,
-  Lock,
-  Rocket,
-  ScanFace,
-  Server,
-  Smartphone,
-} from "lucide-react-native";
-import { useEffect, useState } from "react";
-import { Platform, ScrollView, View } from "react-native";
-import { ReactNativeLegal } from "react-native-legal";
-import { BottomSheet } from "@/components/ui/bottom-sheet";
-import { Button } from "@/components/ui/button";
-import { Text } from "@/components/ui/text";
-import type { SettingKey } from "@/lib/types/settings";
-import DateTimePicker from "@react-native-community/datetimepicker";
-
-import { Option } from "@/components/ui/select";
+import { useAppTheme } from "@/components/custom/theme"
+import { NativeForm, type FormPickerOption } from "@/components/native/form"
+import { useDemoMode } from "@/lib/hooks/demo/mode"
+import { useBiometrics } from "@/lib/hooks/security/biometrics"
+import { useSettingsStore } from "@/lib/stores/settings"
+import type { ColorSchemePreference } from "@/lib/theme"
+import type { SettingKey } from "@/lib/types/settings"
+import { useEffect, useState } from "react"
+import { ReactNativeLegal } from "react-native-legal"
 
 type AlertSettingKey = Extract<
   SettingKey,
   "deploymentAlerts" | "backupAlerts" | "scheduledTaskAlerts" | "serverAlerts"
->;
+>
+
+const THEME_OPTIONS: FormPickerOption<ColorSchemePreference>[] = [
+  { value: "system", label: "System" },
+  { value: "light", label: "Light" },
+  { value: "dark", label: "Dark" },
+]
 
 export default function SettingsScreen() {
   // launch oss licenses list
   const launchNotice = () => {
-    ReactNativeLegal.launchLicenseListScreen("OSS Notice");
-  };
+    ReactNativeLegal.launchLicenseListScreen("OSS Notice")
+  }
 
   // validate biometrics on mount
-  const { checkBioSupport, authenticate } = useBiometrics();
-  const [bioSupported, setBioSupported] = useState(false);
+  const { checkBioSupport, authenticate } = useBiometrics()
+  const [bioSupported, setBioSupported] = useState(false)
   useEffect(() => {
-    let isMounted = true;
+    let isMounted = true
 
     checkBioSupport()
       .then((supported) => {
-        if (isMounted) setBioSupported(supported);
+        if (isMounted) setBioSupported(supported)
       })
       .catch(() => {
-        if (isMounted) setBioSupported(false);
-      });
+        if (isMounted) setBioSupported(false)
+      })
 
     return () => {
-      isMounted = false;
-    };
-  }, [checkBioSupport]);
+      isMounted = false
+    }
+  }, [checkBioSupport])
 
   // demo
-  const { isDemo, busy: demoBusy, confirmExitDemo } = useDemoMode();
+  const { isDemo, busy: demoBusy, confirmExitDemo } = useDemoMode()
 
   // settings store
-  const settings = useSettingsStore((state) => state.settings);
-  const hasHydrated = useSettingsStore((state) => state.hasHydrated);
-  const setSetting = useSettingsStore((state) => state.set);
-  const getSetting = useSettingsStore((state) => state.get);
+  const settings = useSettingsStore((state) => state.settings)
+  const hasHydrated = useSettingsStore((state) => state.hasHydrated)
+  const setSetting = useSettingsStore((state) => state.set)
+  const getSetting = useSettingsStore((state) => state.get)
 
-  const toggleAlertRule = (key: AlertSettingKey, checked = !settings[key]) => {
-    if (!hasHydrated) return;
-    setSetting(key, checked);
-  };
+  const toggleAlertRule = (key: AlertSettingKey, checked: boolean) => {
+    if (!hasHydrated) return
+    setSetting(key, checked)
+  }
 
-  const toggleAppLock = async (checked = !settings.appLock) => {
-    if (!hasHydrated || !bioSupported) return;
-
-    const authResult = await authenticate({
-      promptDescription: "Confirm App Lock via Biometrics",
-    });
-
-    if (authResult.success) {
-      setSetting("appLock", checked);
-    }
-  };
-
-  const toggleProtectedActions = async (
-    checked = !settings.protectProductionActions,
+  /**
+   * guard a security setting change behind biometrics
+   *
+   * @param key setting to change
+   * @param checked new value
+   * @param prompt biometric prompt description
+   */
+  const toggleSecured = async (
+    key: "appLock" | "protectProductionActions" | "hideSensitiveValues",
+    checked: boolean,
+    prompt: string
   ) => {
-    if (!hasHydrated || !bioSupported) return;
+    if (!hasHydrated || !bioSupported) return
 
-    const authResult = await authenticate({
-      promptDescription: "Confirm Protected Actions via Biometrics",
-    });
-
-    if (authResult.success) {
-      setSetting("protectProductionActions", checked);
-    }
-  };
-
-  const toggleSensitiveValues = async (
-    checked = !settings.hideSensitiveValues,
-  ) => {
-    if (!hasHydrated || !bioSupported) return;
-
-    const authResult = await authenticate({
-      promptDescription: "Confirm Hide Sensitive Values via Biometrics",
-    });
-
-    if (authResult.success) {
-      setSetting("hideSensitiveValues", checked);
-    }
-  };
+    const authResult = await authenticate({ promptDescription: prompt })
+    if (authResult.success) setSetting(key, checked)
+  }
 
   // sheets states
-  const [alertOpen, setAlertOpen] = useState(false);
-  const [quietOpen, setQuietOpen] = useState(false);
-  const [androidQuietPicker, setAndroidQuietPicker] = useState<
-    "from" | "to" | null
-  >(null);
+  const [alertOpen, setAlertOpen] = useState(false)
+  const [quietOpen, setQuietOpen] = useState(false)
 
   // quiet hours
-  const currentQuietFrom = getSetting("quietFrom");
-  const currentQuietTo = getSetting("quietTo");
-  const setQuietHours = (from: Date, to: Date) => {
-    setSetting("quietFrom", from);
-    setSetting("quietTo", to);
-  };
-  const formatQuietTime = (date: Date) =>
-    date.toLocaleTimeString(undefined, {
-      hour: "numeric",
-      minute: "2-digit",
-    });
+  const currentQuietFrom = getSetting("quietFrom")
+  const currentQuietTo = getSetting("quietTo")
 
-  // current theme
-  const { colorSchemePreference, setColorScheme } = useAppTheme();
-  const currentTheme =
-    colorSchemePreference === "system"
-      ? "System"
-      : colorSchemePreference === "dark"
-        ? "Dark Mode"
-        : "Light Mode";
-  const toggleTheme = async (option: Option) => {
-    const theme = option?.value;
+  // theme
+  const { colorSchemePreference, setColorScheme } = useAppTheme()
 
-    if (theme !== "light" && theme !== "dark" && theme !== "system") {
-      throw new Error("[settings] invalid theme chosen");
-    }
-
-    await setColorScheme(theme);
-  };
+  const securityDisabled = !hasHydrated || !bioSupported
 
   // ui
   return (
     <>
-      {/* scrolls, so every section stays reachable above the tab bar */}
-      <ScrollView
-        className="flex-1"
-        contentContainerClassName="py-2 px-4 flex flex-col gap-4 pb-32"
-      >
+      <NativeForm>
         {/* demo */}
         {isDemo && (
-          <SettingsSection title="Demo">
-            <SettingsItem
-              icon={FlaskConical}
+          <NativeForm.Section title="Demo">
+            <NativeForm.Button
+              icon="demo"
               title="Exit Demo"
-              description="Remove sample data and start fresh"
-              action={demoBusy ? undefined : confirmExitDemo}
+              role="destructive"
+              disabled={demoBusy}
+              onPress={confirmExitDemo}
             />
-          </SettingsSection>
+          </NativeForm.Section>
         )}
 
         {/* visuals */}
-        <SettingsSection title="Visuals">
-          {/* theme toggle */}
-          <SettingsItem
-            icon={Smartphone}
+        <NativeForm.Section title="Visuals">
+          <NativeForm.Picker
+            icon="theme"
             title="App Theme"
-            trailingAction={
-              <SettingsAction
-                type="select"
-                option={{
-                  value: colorSchemePreference,
-                  label: currentTheme,
-                }}
-                selectOptions={["dark", "light", "system"]}
-                onOptionChange={(option) => {
-                  void toggleTheme(option).catch(() => undefined);
-                }}
-              />
-            }
+            value={colorSchemePreference}
+            options={THEME_OPTIONS}
+            onValueChange={(theme) => {
+              void setColorScheme(theme).catch(() => undefined)
+            }}
           />
-        </SettingsSection>
+        </NativeForm.Section>
 
         {/* notifications */}
-        <SettingsSection title="Notifications">
-          {/* rules */}
-          <SettingsItem
-            icon={Bell}
+        <NativeForm.Section title="Notifications">
+          <NativeForm.Row
+            icon="alerts"
             title="Alert Rules"
-            description="When you should be notified"
-            action={() => setAlertOpen(true)}
+            subtitle="When you should be notified"
+            onPress={() => setAlertOpen(true)}
           />
-
-          {/* quiet hours */}
-          <SettingsItem
-            icon={BellOff}
+          <NativeForm.Row
+            icon="quietHours"
             title="Quiet Hours"
-            description="When you shouldn't be notified"
-            action={() => setQuietOpen(true)}
+            subtitle="When you shouldn't be notified"
+            onPress={() => setQuietOpen(true)}
           />
-        </SettingsSection>
+        </NativeForm.Section>
 
         {/* security */}
-        <SettingsSection title="Security">
-          {/* biometrics */}
-          <SettingsItem
-            icon={ScanFace}
+        <NativeForm.Section
+          title="Security"
+          footer={bioSupported ? undefined : "Security options need biometrics to be set up on this device."}>
+          <NativeForm.Toggle
+            icon="appLock"
             title="App Lock"
-            description="Use biometrics to lock the app"
-            action={() => toggleAppLock()}
-            trailingAction={
-              <SettingsAction
-                type="switch"
-                checked={settings.appLock}
-                disabled={!hasHydrated || !bioSupported}
-                onCheckedChange={toggleAppLock}
-              />
+            subtitle="Use biometrics to lock the app"
+            value={settings.appLock}
+            disabled={securityDisabled}
+            onValueChange={(checked) =>
+              void toggleSecured("appLock", checked, "Confirm App Lock via Biometrics")
             }
           />
-
-          {/* protect actions */}
-          <SettingsItem
-            icon={Lock}
+          <NativeForm.Toggle
+            icon="protectedActions"
             title="Protected Actions"
-            description="Prevent unwanted actions"
-            action={() => toggleProtectedActions()}
-            trailingAction={
-              <SettingsAction
-                type="switch"
-                checked={settings.protectProductionActions}
-                disabled={!hasHydrated || !bioSupported}
-                onCheckedChange={toggleProtectedActions}
-              />
+            subtitle="Prevent unwanted actions"
+            value={settings.protectProductionActions}
+            disabled={securityDisabled}
+            onValueChange={(checked) =>
+              void toggleSecured(
+                "protectProductionActions",
+                checked,
+                "Confirm Protected Actions via Biometrics"
+              )
             }
           />
-
-          {/* hide sensitive values */}
-          <SettingsItem
-            icon={EyeOff}
+          <NativeForm.Toggle
+            icon="hideSensitive"
             title="Hide Sensitive Values"
-            description="Flip or shake your phone to hide"
-            action={() => toggleSensitiveValues()}
-            trailingAction={
-              <SettingsAction
-                type="switch"
-                checked={settings.hideSensitiveValues}
-                disabled={!hasHydrated || !bioSupported}
-                onCheckedChange={toggleSensitiveValues}
-              />
+            subtitle="Flip or shake your phone to hide"
+            value={settings.hideSensitiveValues}
+            disabled={securityDisabled}
+            onValueChange={(checked) =>
+              void toggleSecured(
+                "hideSensitiveValues",
+                checked,
+                "Confirm Hide Sensitive Values via Biometrics"
+              )
             }
           />
-        </SettingsSection>
+        </NativeForm.Section>
 
         {/* libraries */}
-        <SettingsSection title="Libraries">
-          {/* open-source notices */}
-          <SettingsItem
-            icon={BookOpen}
+        <NativeForm.Section title="Libraries">
+          <NativeForm.Row
+            icon="libraries"
             title="Open Source Libraries"
-            description="View the OSS libraries we depend on"
-            action={launchNotice}
+            subtitle="View the OSS libraries we depend on"
+            onPress={launchNotice}
           />
-        </SettingsSection>
-      </ScrollView>
+        </NativeForm.Section>
+      </NativeForm>
 
       {/* alert rules */}
-      <BottomSheet
-        key="alert-sheet"
-        index={alertOpen ? 0 : -1}
-        onDismiss={() => setAlertOpen(false)}
-        enablePanDownToClose
-        snapPoints={["60%"]}
-      >
-        <View className="gap-4">
-          <Text className="font-semibold text-lg text-center p-4">
-            Alert Rules
-          </Text>
-
-          {/* rules */}
-          <SettingsItem
-            className="m-2"
-            icon={Rocket}
+      <NativeForm.Sheet open={alertOpen} onDismiss={() => setAlertOpen(false)} fraction={0.6}>
+        <NativeForm.Section title="Alert Rules" footer="Choose which events send you a notification.">
+          <NativeForm.Toggle
+            icon="deployments"
             title="Deployments"
-            description="Notify on any deployment event"
-            action={() => toggleAlertRule("deploymentAlerts")}
-            trailingAction={
-              <SettingsAction
-                type="switch"
-                checked={settings.deploymentAlerts}
-                disabled={!hasHydrated}
-                onCheckedChange={(checked) =>
-                  toggleAlertRule("deploymentAlerts", checked)
-                }
-              />
-            }
+            subtitle="Notify on any deployment event"
+            value={settings.deploymentAlerts}
+            disabled={!hasHydrated}
+            onValueChange={(checked) => toggleAlertRule("deploymentAlerts", checked)}
           />
-
-          <SettingsItem
-            className="m-2"
-            icon={DatabaseBackup}
+          <NativeForm.Toggle
+            icon="backups"
             title="Backups"
-            description="Notify when database backups finish"
-            action={() => toggleAlertRule("backupAlerts")}
-            trailingAction={
-              <SettingsAction
-                type="switch"
-                checked={settings.backupAlerts}
-                disabled={!hasHydrated}
-                onCheckedChange={(checked) =>
-                  toggleAlertRule("backupAlerts", checked)
-                }
-              />
-            }
+            subtitle="Notify when database backups finish"
+            value={settings.backupAlerts}
+            disabled={!hasHydrated}
+            onValueChange={(checked) => toggleAlertRule("backupAlerts", checked)}
           />
-
-          <SettingsItem
-            className="m-2"
-            icon={CalendarClock}
+          <NativeForm.Toggle
+            icon="scheduledTasks"
             title="Scheduled Tasks"
-            description="Notify when scheduled tasks finish"
-            action={() => toggleAlertRule("scheduledTaskAlerts")}
-            trailingAction={
-              <SettingsAction
-                type="switch"
-                checked={settings.scheduledTaskAlerts}
-                disabled={!hasHydrated}
-                onCheckedChange={(checked) =>
-                  toggleAlertRule("scheduledTaskAlerts", checked)
-                }
-              />
-            }
+            subtitle="Notify when scheduled tasks finish"
+            value={settings.scheduledTaskAlerts}
+            disabled={!hasHydrated}
+            onValueChange={(checked) => toggleAlertRule("scheduledTaskAlerts", checked)}
           />
-
-          <SettingsItem
-            className="m-2"
-            icon={Server}
+          <NativeForm.Toggle
+            icon="server"
             title="Server Alerts"
-            description="Notify about server health and updates"
-            action={() => toggleAlertRule("serverAlerts")}
-            trailingAction={
-              <SettingsAction
-                type="switch"
-                checked={settings.serverAlerts}
-                disabled={!hasHydrated}
-                onCheckedChange={(checked) =>
-                  toggleAlertRule("serverAlerts", checked)
-                }
-              />
-            }
+            subtitle="Notify about server health and updates"
+            value={settings.serverAlerts}
+            disabled={!hasHydrated}
+            onValueChange={(checked) => toggleAlertRule("serverAlerts", checked)}
           />
-        </View>
-      </BottomSheet>
+        </NativeForm.Section>
+      </NativeForm.Sheet>
 
       {/* quiet hours */}
-      <BottomSheet
-        key="quiet-sheet"
-        index={quietOpen ? 0 : -1}
-        onDismiss={() => {
-          setQuietOpen(false);
-          setAndroidQuietPicker(null);
-        }}
-        enablePanDownToClose
-        snapPoints={["35%"]}
-      >
-        <View className="gap-4">
-          <Text className="font-semibold text-lg text-center p-4">
-            Quiet Hours
-          </Text>
-          <View className="items-center gap-3">
-            <Text className="text-center text-muted-foreground">From</Text>
-
-            {/* from time */}
-            {Platform.OS === "android" ? (
-              <Button
-                variant="outline"
-                onPress={() => setAndroidQuietPicker("from")}
-                accessibilityLabel="Set quiet hours start time"
-              >
-                <Text>{formatQuietTime(currentQuietFrom)}</Text>
-              </Button>
-            ) : (
-              <DateTimePicker
-                key="quiet-from"
-                value={currentQuietFrom}
-                onValueChange={(_event, selectedDate) => {
-                  if (currentQuietFrom.getTime() !== selectedDate.getTime()) {
-                    setQuietHours(selectedDate, currentQuietTo);
-                  }
-                }}
-                mode="time"
-                display="compact"
-              />
-            )}
-
-            <Text className="text-center text-muted-foreground">to</Text>
-
-            {/* to time */}
-            {Platform.OS === "android" ? (
-              <Button
-                variant="outline"
-                onPress={() => setAndroidQuietPicker("to")}
-                accessibilityLabel="Set quiet hours end time"
-              >
-                <Text>{formatQuietTime(currentQuietTo)}</Text>
-              </Button>
-            ) : (
-              <DateTimePicker
-                key="quiet-to"
-                value={currentQuietTo}
-                onValueChange={(_event, selectedDate) => {
-                  if (currentQuietTo.getTime() !== selectedDate.getTime()) {
-                    setQuietHours(currentQuietFrom, selectedDate);
-                  }
-                }}
-                mode="time"
-                display="compact"
-              />
-            )}
-
-            {Platform.OS === "android" && androidQuietPicker && (
-              <DateTimePicker
-                key={`quiet-${androidQuietPicker}`}
-                value={
-                  androidQuietPicker === "from"
-                    ? currentQuietFrom
-                    : currentQuietTo
-                }
-                onValueChange={(_event, selectedDate) => {
-                  if (androidQuietPicker === "from") {
-                    if (currentQuietFrom.getTime() !== selectedDate.getTime()) {
-                      setQuietHours(selectedDate, currentQuietTo);
-                    }
-                  } else if (
-                    currentQuietTo.getTime() !== selectedDate.getTime()
-                  ) {
-                    setQuietHours(currentQuietFrom, selectedDate);
-                  }
-
-                  setAndroidQuietPicker(null);
-                }}
-                onDismiss={() => setAndroidQuietPicker(null)}
-                mode="time"
-              />
-            )}
-          </View>
-
-          {/* save */}
-          <Text className="text-muted-foreground text-xs text-center p-4">
-            Values are saved automatically
-          </Text>
-        </View>
-      </BottomSheet>
+      <NativeForm.Sheet open={quietOpen} onDismiss={() => setQuietOpen(false)} fraction={0.35}>
+        <NativeForm.Section
+          title="Quiet Hours"
+          footer="Notifications are silenced between these times. Changes are saved automatically.">
+          <NativeForm.Time
+            icon="start"
+            title="From"
+            value={currentQuietFrom}
+            onValueChange={(from) => {
+              if (from.getTime() !== currentQuietFrom.getTime()) setSetting("quietFrom", from)
+            }}
+          />
+          <NativeForm.Time
+            icon="end"
+            title="To"
+            value={currentQuietTo}
+            onValueChange={(to) => {
+              if (to.getTime() !== currentQuietTo.getTime()) setSetting("quietTo", to)
+            }}
+          />
+        </NativeForm.Section>
+      </NativeForm.Sheet>
     </>
-  );
+  )
 }
