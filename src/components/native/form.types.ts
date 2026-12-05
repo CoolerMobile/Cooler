@@ -50,6 +50,8 @@ export type FormRowProps = RowBase & {
   value?: string | number
   /** colors the trailing value */
   valueColor?: string
+  /** small secondary icon after the value */
+  trailingIcon?: NativeIconName
   onPress?: () => void
   /** disclosure indicator, ios only, defaults to true when pressable */
   chevron?: boolean

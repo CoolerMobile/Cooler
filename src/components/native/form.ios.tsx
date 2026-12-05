@@ -174,6 +174,7 @@ function Row({ actions, ...props }: FormRowProps) {
 function RowContent({
   value,
   valueColor,
+  trailingIcon,
   onPress,
   chevron,
   disabled,
@@ -188,6 +189,9 @@ function RowContent({
         <Text modifiers={[valueColor ? foregroundStyle(valueColor) : secondary, monospacedDigit()]}>
           {String(value)}
         </Text>
+      ) : null}
+      {trailingIcon ? (
+        <Image systemName={symbol(trailingIcon)} modifiers={[font({ textStyle: "footnote" }), secondary]} />
       ) : null}
       {showChevron ? (
         <Image

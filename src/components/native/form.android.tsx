@@ -247,7 +247,7 @@ function RowShell({
  *
  * android rows skip the ios disclosure chevron and show actions as icon buttons
  */
-function Row({ value, valueColor, actions, chevron: _chevron, ...props }: FormRowProps) {
+function Row({ value, valueColor, trailingIcon, actions, chevron: _chevron, ...props }: FormRowProps) {
   const colors = useMaterialColors()
   const hasActions = Boolean(actions?.length)
 
@@ -255,12 +255,15 @@ function Row({ value, valueColor, actions, chevron: _chevron, ...props }: FormRo
     <RowShell
       {...props}
       trailing={
-        value !== undefined || hasActions ? (
-          <ComposeRow verticalAlignment="center">
+        value !== undefined || trailingIcon || hasActions ? (
+          <ComposeRow verticalAlignment="center" horizontalArrangement={{ spacedBy: 8 }}>
             {value !== undefined ? (
               <Text color={valueColor ?? colors.onSurfaceVariant} style={{ typography: "titleMedium" }}>
                 {String(value)}
               </Text>
+            ) : null}
+            {trailingIcon ? (
+              <Icon source={source(trailingIcon)} size={18} tint={colors.onSurfaceVariant} />
             ) : null}
             {actions?.map((action) => (
               <IconButton key={action.title} onClick={action.onPress}>

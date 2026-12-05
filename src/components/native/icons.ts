@@ -63,6 +63,18 @@ export const NativeIcons = {
     android: import("@expo/material-symbols/sync.xml"),
   }),
 
+  info: Icon.select({ ios: "info.circle.fill", android: import("@expo/material-symbols/info.xml") }),
+
+  // notifications
+  sourceLocal: Icon.select({ ios: "iphone", android: import("@expo/material-symbols/mobile.xml") }),
+  sourceRemote: Icon.select({
+    ios: "antenna.radiowaves.left.and.right",
+    android: import("@expo/material-symbols/cell_tower.xml"),
+  }),
+  delivery: Icon.select({ ios: "bell.badge", android: import("@expo/material-symbols/notifications.xml") }),
+  event: Icon.select({ ios: "tag", android: import("@expo/material-symbols/label.xml") }),
+  payload: Icon.select({ ios: "curlybraces", android: import("@expo/material-symbols/data_object.xml") }),
+
   // actions
   add: Icon.select({ ios: "plus", android: import("@expo/material-symbols/add.xml") }),
   dismiss: Icon.select({ ios: "xmark", android: import("@expo/material-symbols/close.xml") }),
@@ -74,6 +86,8 @@ export const NativeIcons = {
     ios: "line.3.horizontal.decrease.circle",
     android: import("@expo/material-symbols/filter_list.xml"),
   }),
+  sort: Icon.select({ ios: "arrow.up.arrow.down", android: import("@expo/material-symbols/sort.xml") }),
+  trash: Icon.select({ ios: "trash", android: import("@expo/material-symbols/delete_forever.xml") }),
   reset: Icon.select({
     ios: "arrow.counterclockwise",
     android: import("@expo/material-symbols/refresh.xml"),
