@@ -38,6 +38,47 @@ const eas = JSON.parse(readFileSync(join(root, "eas.json"), "utf8"))
 const appId: string | undefined = eas.submit?.production?.ios?.ascAppId
 if (!appId) fail("No App Store Connect app id at submit.production.ios.ascAppId in eas.json.")
 
+/**
+ * reads a key from the ipa's app info.plist
+ *
+ * @param key plist key
+ *
+ * @returns {string} value
+ */
+const readPlist = (key: string): string =>
+  Bun.spawnSync(["sh", "-c", `unzip -p "$1" 'Payload/*.app/Info.plist' | plutil -extract "$2" raw -`, "sh", ipa!, key], {
+    stdout: "pipe",
+  })
+    .stdout.toString()
+    .trim()
+
+const version = readPlist("CFBundleShortVersionString")
+const buildNumber = readPlist("CFBundleVersion")
+
+// a build shipped for testing first is already there when it goes to production
+const existing = Bun.spawnSync(
+  [
+    "asc",
+    "builds",
+    "list",
+    "--app",
+    appId!,
+    "--version",
+    version,
+    "--build-number",
+    buildNumber,
+    "--processing-state",
+    "all",
+    "--output",
+    "json",
+  ],
+  { cwd: root, stdout: "pipe", stderr: "pipe" }
+)
+if (existing.success && (JSON.parse(existing.stdout.toString()).data ?? []).length > 0) {
+  console.log(`Cooler ${version} (${buildNumber}) is already on App Store Connect, skipping the upload.`)
+  process.exit(0)
+}
+
 // the reviewed release notes become the testflight what to test
 const notes = readReleaseNotes()
 if (!notes) console.warn("No release notes in store.config.json, uploading without What to Test.")

@@ -10,13 +10,17 @@ import { readReleaseNotes } from "./release-notes"
  *
  * 1. waits for processing, adds the build to every group without access to all
  *    builds and submits it for beta app review, with the what's new as what to test
- *    (internal groups with access to all builds get it on their own)
+ *    (internal groups with access to all builds get it on their own); groups the
+ *    build is already in and a beta review already sent are skipped, so a build
+ *    shipped for testing first can go to production
  * 2. validates the app store version, then submits it for review with this build
  *
  * auth is asc's own: the signed-in keychain profile locally, or ASC_KEY_ID,
  * ASC_ISSUER_ID and ASC_PRIVATE_KEY_B64 in ci
  *
- * usage: bun scripts/review-ios.ts <path/to/app.ipa> [--dry-run]
+ * --testflight-only stops after step 1, for testing releases
+ *
+ * usage: bun scripts/review-ios.ts <path/to/app.ipa> [--testflight-only] [--dry-run]
  */
 
 const root = join(import.meta.dir, "..")
@@ -47,8 +51,9 @@ const run = (command: string[], capture = false): string => {
 
 const args = Bun.argv.slice(2)
 const dryRun = args.includes("--dry-run")
+const testflightOnly = args.includes("--testflight-only")
 const input = args.find((arg) => !arg.startsWith("--"))
-if (!input) fail("Usage: bun scripts/review-ios.ts <path/to/app.ipa> [--dry-run]")
+if (!input) fail("Usage: bun scripts/review-ios.ts <path/to/app.ipa> [--testflight-only] [--dry-run]")
 const ipa = resolve(input!)
 if (!existsSync(ipa)) fail(`No ipa at ${ipa}.`)
 if (!Bun.which("asc")) fail("asc is not installed. Install it with `brew install asc`.")
@@ -95,6 +100,44 @@ if (dryRun) {
   process.exit(0)
 }
 
+type Build = {
+  relationships?: {
+    betaGroups?: { data?: { id: string }[] }
+    betaAppReviewSubmission?: { data?: { id: string } | null }
+  }
+}
+
+// a build shipped for testing first already has its groups and beta review
+const [build] = (JSON.parse(
+  run(
+    [
+      "asc",
+      "builds",
+      "list",
+      "--app",
+      appId!,
+      "--version",
+      version,
+      "--build-number",
+      buildNumber,
+      "--processing-state",
+      "all",
+      "--include",
+      "betaGroups,betaAppReviewSubmission",
+      "--output",
+      "json",
+    ],
+    true
+  )
+).data ?? []) as Build[]
+const attached = new Set((build?.relationships?.betaGroups?.data ?? []).map(({ id }) => id))
+const betaSubmitted = Boolean(build?.relationships?.betaAppReviewSubmission?.data)
+const missingGroups = targetGroups.filter((group) => !attached.has(group.id))
+
+if (targetGroups.length > 0 && missingGroups.length === 0) {
+  console.log("The build is already in every TestFlight group.")
+}
+
 // testflight: processing, groups, beta app review
 console.log("Waiting for processing, then sending the build to TestFlight testers...")
 run([
@@ -109,11 +152,18 @@ run([
   "--wait",
   "--timeout",
   "60m",
-  ...(targetGroups.length ? ["--group", targetGroups.map((group) => group.id).join(","), "--submit", "--confirm"] : []),
+  ...(missingGroups.length
+    ? ["--group", missingGroups.map((group) => group.id).join(","), ...(betaSubmitted ? [] : ["--submit", "--confirm"])]
+    : []),
   ...(notes ? ["--test-notes", notes, "--locale", "en-US"] : []),
   "--output",
   "table",
 ])
+
+if (testflightOnly) {
+  console.log(`Cooler ${version} (${buildNumber}) is in TestFlight.`)
+  process.exit(0)
+}
 
 // app store: attach this build, gate on validation (which needs the build
 // attached), then submit

@@ -36,6 +36,38 @@ const eas = JSON.parse(readFileSync(join(root, "eas.json"), "utf8"))
 const track: string | undefined = eas.submit?.production?.android?.track
 if (!track) fail("No Google Play track at submit.production.android.track in eas.json.")
 
+/**
+ * reads the version code from an app bundle's manifest
+ *
+ * the manifest is aapt2's protobuf xml, where an attribute holds its name
+ * (field 2) followed by its raw value (field 3), so the bytes read as
+ * 0x12 0x0b "versionCode" 0x1a <length> "<digits>"
+ *
+ * @param bundle aab path
+ *
+ * @returns {number | undefined} version code, when it can be read
+ */
+const bundleVersionCode = (bundle: string): number | undefined => {
+  const manifest = Bun.spawnSync(["unzip", "-p", bundle, "base/manifest/AndroidManifest.xml"], { stdout: "pipe" })
+  const match = /\x12\x0bversionCode\x1a[\x01-\x0a](\d+)/.exec(manifest.stdout.toString("latin1"))
+  return match ? Number(match[1]) : undefined
+}
+
+// a bundle shipped for testing first is already on internal testing when it
+// goes to production
+const versionCode = bundleVersionCode(aab!)
+if (versionCode !== undefined) {
+  const released = Bun.spawnSync(["bun", "scripts/play.ts", "version-codes", "--track", track!], {
+    cwd: root,
+    stdout: "pipe",
+    stderr: "pipe",
+  })
+  if (released.success && (JSON.parse(released.stdout.toString()) as number[]).includes(versionCode)) {
+    console.log(`Version code ${versionCode} is already on the Google Play ${track} track, skipping the upload.`)
+    process.exit(0)
+  }
+}
+
 // prefer an installed eas, fall back to the latest one through bunx
 const eascli = Bun.which("eas") ? ["eas"] : ["bunx", "eas-cli@latest"]
 

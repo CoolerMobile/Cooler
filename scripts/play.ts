@@ -23,7 +23,8 @@ import { readReleaseNotes } from "./release-notes"
  *   bun scripts/play.ts upload <aab> [--listing]     bundle to internal testing, with notes
  *   bun scripts/play.ts promote [--to production]    newest internal release to a track
  *   bun scripts/play.ts listing                      listing and images only
- *   every command but check takes --dry-run, which validates with google and commits nothing
+ *   bun scripts/play.ts version-codes [--track t]    version codes released on a track
+ *   every command but check and version-codes takes --dry-run, which validates with google and commits nothing
  */
 
 const root = join(import.meta.dir, "..")
@@ -214,6 +215,39 @@ export const check = async () => {
   ])
 }
 
+/**
+ * lists the version codes released on a track, quietly
+ *
+ * @param track play track
+ *
+ * @returns {Promise<number[]>} version codes
+ */
+export const versionCodes = async (track = "internal"): Promise<number[]> => {
+  const key = findKey()
+  const child = Bun.spawn(
+    [
+      "fastlane",
+      "run",
+      "google_play_track_version_codes",
+      `package_name:${packageName()}`,
+      `track:${track}`,
+      ...(key?.data ? [`json_key_data:${key.data}`] : [`json_key:${key?.path ?? ""}`]),
+    ],
+    { cwd: root, env: fastlaneEnv(), stdout: "pipe", stderr: "pipe" }
+  )
+  const output = await new Response(child.stdout).text()
+
+  if ((await child.exited) !== 0) throw new PlayError(`Could not read the ${track} track version codes:\n${output}`)
+
+  // fastlane prints the action's return value as "Result: [12, 15]"
+  const result = /Result: \[([^\]]*)\]/.exec(output)?.[1] ?? ""
+
+  return result
+    .split(",")
+    .map((code) => Number(code.trim()))
+    .filter((code) => Number.isInteger(code) && code > 0)
+}
+
 // the listing, images and screenshots stay untouched
 const skipListing = [
   "--skip_upload_metadata",
@@ -368,7 +402,7 @@ export const draftSteps = [
 if (import.meta.main) {
   const [command, ...rest] = Bun.argv.slice(2)
   const dryRun = rest.includes("--dry-run")
-  const usage = "Usage: bun scripts/play.ts check | upload <aab> [--listing] | promote [--to <track>] | listing   [--dry-run]"
+  const usage = "Usage: bun scripts/play.ts check | upload <aab> [--listing] | promote [--to <track>] | version-codes [--track <track>] | listing   [--dry-run]"
 
   try {
     if (command === "check") {
@@ -386,6 +420,9 @@ if (import.meta.main) {
       const status = await promote(to, { dryRun })
       console.log(`${dryRun ? "Dry run: " : ""}Promoted the internal release to ${to} (${status}).`)
       if (status === "draft" && !dryRun) console.log(draftSteps)
+    } else if (command === "version-codes") {
+      const trackIndex = rest.indexOf("--track")
+      console.log(JSON.stringify(await versionCodes(trackIndex >= 0 ? rest[trackIndex + 1] : "internal")))
     } else if (command === "listing") {
       await listing({ dryRun })
       console.log(`${dryRun ? "Dry run: the listing is valid." : "Store listing synced to Google Play."}`)
