@@ -2,7 +2,7 @@ import { applyBump, commitsSince, releasable, resolveBump, type Bump } from "@da
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { ensureSynced } from "./preflight"
-import { pickRelease, prepareReleaseArtifacts, type ReusableRelease } from "./reuse-release"
+import { pickRelease, prepareReleaseArtifacts, reusableReleases, type ReusableRelease } from "./reuse-release"
 
 type Platform = "android" | "ios"
 
@@ -56,6 +56,8 @@ const usage = [
   "                  every TestFlight group (with beta app review) and App Store review",
   "                  for iOS, internal testing and production for Android. Needs",
   "                  --push-metadata; local builds only",
+  "  --testing       Send a local store release to testing only (see below)",
+  "  --production    Send a local store release to production without asking",
   "",
   "Every release and nightly, local or --eas, builds both platforms unless --android or",
   "--ios narrows it.",
@@ -64,6 +66,14 @@ const usage = [
   "nightly) instead of building: its IPA is re-signed for the App Store and its app",
   "bundle goes to Google Play as is, with no version bump. Only releases newer than the",
   "last stable one, on this branch and with binaries for every platform are offered.",
+  "",
+  "It then asks whether the release goes to testing or production (nightlies default to",
+  "testing; --testing or --production skips the question). Testing sends the binaries to",
+  "every TestFlight group (with beta app review) and Google Play internal testing only: no",
+  "store listing, no store review, no stable release; a new build for testing is built",
+  "as a nightly first. A later production release of the same binaries skips the uploads",
+  "and the TestFlight steps already done. A nightly shipped to production becomes the",
+  "stable GitHub release itself (vX.Y.Z tag, stable title and files, no nightly left).",
   "",
   "Every build first checks that the working tree is clean and in step with origin,",
   "offering to push unpushed commits (or fast-forward a branch that is behind).",
@@ -124,6 +134,8 @@ const bumpOnly = args.includes("--bump-only")
 const submit = !nightly && !bumpOnly
 const pushMetadata = args.includes("--push-metadata")
 const review = args.includes("--review")
+const forceTesting = args.includes("--testing")
+const forceProduction = args.includes("--production")
 
 // every release and nightly, local or --eas, builds both platforms unless
 // --android or --ios narrows it; passing both flags also means both
@@ -139,6 +151,8 @@ const knownFlags = new Set([
   "--bump-only",
   "--push-metadata",
   "--review",
+  "--testing",
+  "--production",
 ])
 
 const unknownFlags = args.filter((arg) => arg.startsWith("--") && !knownFlags.has(arg))
@@ -179,6 +193,14 @@ if (review && !(submit && pushMetadata)) {
 
 if (review && useEas) {
   throw new Error("--review only runs with local builds; drop --eas.\n\n" + usage)
+}
+
+if (forceTesting && forceProduction) {
+  throw new Error("--testing and --production cannot be combined.\n\n" + usage)
+}
+
+if ((forceTesting || forceProduction) && (!submit || useEas)) {
+  throw new Error("--testing and --production only apply to local store releases.\n\n" + usage)
 }
 
 const requestedBump = positionalArgs[0] === "auto" ? undefined : positionalArgs[0]
@@ -705,7 +727,62 @@ if (useEas) {
 
 // a store release can ship a tested github release (a nightly) as is instead
 // of rebuilding it; this asks before anything is reviewed or bumped
-const reused = submit ? pickRelease(platforms) : undefined
+let reused = submit ? pickRelease(platforms) : undefined
+
+/**
+ * asks whether the release goes to testing or to production; nightlies default
+ * to testing, everything else to production
+ *
+ * @param release release being shipped, if any
+ *
+ * @returns {boolean} true for testing
+ */
+const pickTesting = (release?: ReusableRelease): boolean => {
+  if (forceTesting || forceProduction) {
+    return forceTesting
+  }
+
+  const fallback = Boolean(release?.tag.startsWith("nightly-"))
+
+  if (!process.stdin.isTTY) {
+    return fallback
+  }
+
+  for (;;) {
+    const answer = (prompt(`Submit for testing or production? ${fallback ? "[T/p]" : "[t/P]"}`) ?? "").trim().toLowerCase()
+
+    if (!answer) {
+      return fallback
+    }
+
+    if (["t", "testing"].includes(answer)) {
+      return true
+    }
+
+    if (["p", "prod", "production"].includes(answer)) {
+      return false
+    }
+
+    console.log("Answer t for testing or p for production.")
+  }
+}
+
+// testing goes to testflight and google play internal testing only: no store
+// listing, no store review, no stable release
+const testing = submit && pickTesting(reused)
+
+// testing ships tested binaries, so a new build for testing is a nightly first
+if (testing && !reused) {
+  console.log("Testing ships a nightly, building one first...")
+
+  run("bun", ["scripts/release.ts", "--nightly", ...(both ? [] : ios ? ["--ios"] : ["--android"]), ...positionalArgs])
+
+  const builtVersion = (JSON.parse(readFileSync(packagePath, "utf8")) as PackageJson).version
+
+  reused =
+    reusableReleases(platforms).find(({ tag }) => tag === `nightly-v${builtVersion}`) ??
+    fail(`Could not find the nightly-v${builtVersion} release that was just built.`)
+}
 
 // Local path: review the What's New first. (The --eas path above already
 // reviewed and committed it before dispatching to CI.) every store submission
@@ -765,21 +842,51 @@ const shipRelease = (release: ReusableRelease): { version: string; artifacts: Ar
 
   writeFileSync(releaseNotesPath, `${notes}\nBuilt from commit \`${release.commit}\`, shipped from ${release.tag}.\n`)
 
+  const tag = `v${version}`
+
+  // stable releases keep installable files only
+  const files = artifacts.filter(({ output }) => !output.endsWith(".aab")).map(({ output }) => output)
+
+  if (!release.tag.startsWith("nightly-")) {
+    run("gh", ["release", "create", tag, ...files, "--target", release.commit, "--title", title, "--notes-file", releaseNotesPath, "--latest"])
+    console.log(`${title} published from ${release.tag} without rebuilding.`)
+
+    return { version, artifacts }
+  }
+
+  // a shipped nightly becomes the stable release itself: the stable tag on the
+  // same commit, stable title, notes and files, and no nightly left behind
+  run("git", ["tag", tag, release.commit])
+
+  run("git", ["push", "origin", `refs/tags/${tag}`])
+
   run("gh", [
     "release",
-    "create",
-    `v${version}`,
-    ...artifacts.filter(({ output }) => !output.endsWith(".aab")).map(({ output }) => output),
-    "--target",
-    release.commit,
+    "edit",
+    release.tag,
+    "--tag",
+    tag,
     "--title",
     title,
     "--notes-file",
     releaseNotesPath,
+    "--prerelease=false",
     "--latest",
   ])
 
-  console.log(`${title} published from ${release.tag} without rebuilding.`)
+  run("gh", ["release", "upload", tag, ...files, "--clobber"])
+
+  for (const asset of [release.ipa, release.aab, release.apk]) {
+    if (asset) {
+      run("gh", ["release", "delete-asset", tag, asset, "--yes"])
+    }
+  }
+
+  run("git", ["push", "origin", `:refs/tags/${release.tag}`])
+
+  run("git", ["tag", "--delete", release.tag])
+
+  console.log(`${release.name} is now ${title}, published without rebuilding.`)
 
   return { version, artifacts }
 }
@@ -904,7 +1011,35 @@ const buildRelease = async (): Promise<{ version: string; artifacts: Artifact[] 
   return { version, artifacts }
 }
 
-const { version, artifacts } = reused ? shipRelease(reused) : await buildRelease()
+/**
+ * stages an existing github release for testing: its binaries made store ready,
+ * the reviewed notes committed, no tag and no stable release
+ *
+ * @param release release to ship
+ *
+ * @returns {{ version: string, artifacts: Artifact[] }} shipped version and artifacts
+ */
+const stageTesting = (release: ReusableRelease): { version: string; artifacts: Artifact[] } => {
+  const artifacts = prepareReleaseArtifacts(release, platforms, artifactDirectory)
+
+  run("git", ["add", "store.config.json"])
+
+  // diff --cached --quiet exits non-zero when there are staged changes to commit
+  if (!Bun.spawnSync(["git", "diff", "--cached", "--quiet", "--", "store.config.json"], { cwd: root }).success) {
+    run("git", ["commit", "-m", "chore: update release notes"])
+    run("git", ["push", "origin", branch])
+  }
+
+  console.log(`Shipping ${release.name} for testing without rebuilding.`)
+
+  return { version: release.version, artifacts }
+}
+
+const { version, artifacts } = reused
+  ? testing
+    ? stageTesting(reused)
+    : shipRelease(reused)
+  : await buildRelease()
 
 for (const { output } of artifacts) console.log(`Artifact: ${output}`)
 
@@ -916,7 +1051,9 @@ if (submit && iosArtifact) {
   // the shared submit step, the same one the eas workflow runs
   run("bun", ["scripts/submit-ios.ts", iosArtifact.output])
 
-  if (pushMetadata) {
+  if (testing) {
+    console.log("Testing release: the App Store listing stays as is.")
+  } else if (pushMetadata) {
     // Sync the store listing + the "What's New" (store.config.json) that was
     // reviewed and confirmed earlier in this run. Only on demand (--push-metadata).
     console.log("Pushing store metadata (listing + What's New) to App Store Connect...")
@@ -941,7 +1078,9 @@ if (submit && androidBundle) {
 
   // supply needs a release on the internal track for the listing, which the
   // upload above just created
-  if (pushPlayListing) {
+  if (testing) {
+    console.log("Testing release: the Google Play listing stays as is.")
+  } else if (pushPlayListing) {
     console.log("Pushing the Google Play listing (metadata/android)...")
     run("bun", ["scripts/play.ts", "listing"])
   } else {
@@ -952,9 +1091,16 @@ if (submit && androidBundle) {
   }
 }
 
+// testing hands the ios build to every testflight group (with beta app review);
+// the android bundle is already on internal testing
+if (testing && iosArtifact) {
+  console.log(`Sending Cooler v${version} to TestFlight testers...`)
+  run("bun", ["scripts/review-ios.ts", iosArtifact.output, "--testflight-only"])
+}
+
 // store review, once every upload and listing push is done; android first, since
 // ios waits for apple's processing
-if (review) {
+if (review && !testing) {
   if (androidBundle) {
     console.log(`Promoting Cooler v${version} from Google Play internal testing to production...`)
     run("bun", ["scripts/play.ts", "promote", "--to", "production"])

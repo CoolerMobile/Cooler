@@ -17,7 +17,7 @@ default:
 release *args:
     bun run release:ios {{args}}
 
-# Full store release, both platforms: ships a tested GitHub release (e.g. a nightly) or builds locally, pushes both store listings (you review the What's New first), sends the version to every testing track (TestFlight groups, Play internal) and to App Store and Google Play review.
+# Full store release, both platforms: ships a tested GitHub release (e.g. a nightly) or builds locally, then asks testing or production (nightlies default to testing: TestFlight groups and Play internal only). Production pushes both store listings (you review the What's New first), sends the version to every testing track (TestFlight groups, Play internal) and to App Store and Google Play review.
 release-store *args:
     bun run release:store {{args}}
 
