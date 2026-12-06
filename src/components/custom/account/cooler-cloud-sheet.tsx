@@ -50,7 +50,8 @@ export const CoolerCloudSheet = ({ open, onOpenChange }: CoolerCloudSheetProps) 
   const [permission, requestPermission] = useCameraPermissions()
 
   const [busy, setBusy] = useState(false)
-  // mirrors busy so confirmed actions check ownership when they run, not when they rendered
+  // mirrors busy so every action checks ownership when it runs, not when it rendered,
+  // which keeps a double submit or a stale confirmation from starting a second action
   const busyRef = useRef(false)
   const updateBusy = (value: boolean) => {
     busyRef.current = value
@@ -73,6 +74,7 @@ export const CoolerCloudSheet = ({ open, onOpenChange }: CoolerCloudSheetProps) 
   }
 
   const runSignIn = async (action: () => Promise<unknown>) => {
+    if (busyRef.current) return
     try {
       updateBusy(true)
       await action()
@@ -85,6 +87,7 @@ export const CoolerCloudSheet = ({ open, onOpenChange }: CoolerCloudSheetProps) 
   }
 
   const runPairing = async (scanned: string) => {
+    if (busyRef.current) return
     try {
       updateBusy(true)
       const link = await completePairingFromLink(scanned)
@@ -170,6 +173,7 @@ export const CoolerCloudSheet = ({ open, onOpenChange }: CoolerCloudSheetProps) 
   }
 
   const handleSignOut = async () => {
+    if (busyRef.current) return
     try {
       updateBusy(true)
       await signOut()
@@ -182,6 +186,7 @@ export const CoolerCloudSheet = ({ open, onOpenChange }: CoolerCloudSheetProps) 
   }
 
   const runDeleteAccount = async () => {
+    if (busyRef.current) return
     try {
       updateBusy(true)
       await deleteAccount()
