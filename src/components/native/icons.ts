@@ -104,6 +104,7 @@ export const NativeIcons = {
   }),
   play: Icon.select({ ios: "play.fill", android: import("@expo/material-symbols/play_arrow.xml") }),
   stop: Icon.select({ ios: "stop.fill", android: import("@expo/material-symbols/stop.xml") }),
+  locked: Icon.select({ ios: "lock.fill", android: import("@expo/material-symbols/lock.xml") }),
   sort: Icon.select({ ios: "arrow.up.arrow.down", android: import("@expo/material-symbols/sort.xml") }),
   trash: Icon.select({ ios: "trash", android: import("@expo/material-symbols/delete_forever.xml") }),
   reset: Icon.select({
