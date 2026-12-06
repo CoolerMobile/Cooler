@@ -689,8 +689,9 @@ const artifacts = platforms.map((platform) => ({
 }))
 
 // google play only takes app bundles, so a store submission also builds one
-// next to the installable apk that goes on the github release
-if (submit && platforms.includes("android")) {
+// next to the installable apk that goes on the github release; a nightly builds
+// one too, so a store release can later ship the tested nightly as is
+if ((submit || nightly) && platforms.includes("android")) {
   artifacts.push({
     platform: "android",
     buildProfile: "production",
@@ -698,7 +699,8 @@ if (submit && platforms.includes("android")) {
   })
 }
 
-const releaseArtifacts = artifacts.filter(({ output }) => !output.endsWith(".aab"))
+// stable releases keep installable files only, nightlies also carry the bundle
+const releaseArtifacts = artifacts.filter(({ output }) => nightly || !output.endsWith(".aab"))
 
 const releaseNotesPath = join(artifactDirectory, "release-notes.md")
 

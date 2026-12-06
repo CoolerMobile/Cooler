@@ -212,8 +212,9 @@ jobs:
             else
               add_target android "$channel" apk
 
-              # the play bundle is only built for a submitted release, never a nightly
-              if [[ "$DISPATCH_SUBMIT" == "true" && "$channel" == "release" ]]; then
+              # the play bundle is built for a submitted release, and for every
+              # nightly so a store release can later ship the tested nightly as is
+              if [[ "$channel" == "nightly" || "$DISPATCH_SUBMIT" == "true" ]]; then
                 add_target android production aab
               fi
             fi
@@ -621,8 +622,10 @@ jobs:
           path: artifacts
           merge-multiple: true
 
-      # app bundles only go to google play, the release keeps installable files
+      # stable releases keep installable files only, nightlies also carry the
+      # app bundle a store release can reuse
       - name: Drop store-only app bundles
+        if: needs.prepare.outputs.channel == 'release'
         run: rm -f artifacts/*.aab
 
       - name: Write release notes
