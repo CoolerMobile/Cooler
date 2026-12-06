@@ -1,20 +1,17 @@
 import { CloudAccount } from "@/components/custom/settings/cloud-account"
 import { SettingsGitHub } from "@/components/custom/settings/github"
 import { useAppTheme } from "@/components/custom/theme"
-import { BottomSheet } from "@/components/ui/bottom-sheet"
+import { NativeForm } from "@/components/native/form"
 import { Button } from "@/components/ui/button"
 import { Icon } from "@/components/ui/icon"
-import { Switch } from "@/components/ui/switch"
-import { Text } from "@/components/ui/text"
 import { useNotifications } from "@/lib/hooks/notifications"
 import { testSentryConnection } from "@/lib/sentry-test"
 import { NAV_THEME } from "@/lib/theme"
-import DateTimePicker from "@react-native-community/datetimepicker"
 import * as Sentry from "@sentry/react-native"
 import { Stack } from "expo-router"
-import { BellPlus, Bug, KeyRound, Send } from "lucide-react-native"
+import { BellPlus, Bug } from "lucide-react-native"
 import { useState } from "react"
-import { ActivityIndicator, Alert, Platform, View } from "react-native"
+import { Alert, Platform, View } from "react-native"
 
 export default function SettingsLayout() {
   const { colorScheme } = useAppTheme()
@@ -69,7 +66,6 @@ const DebugNotification = () => {
   // full-expo-flow options (time selector is optional)
   const [schedule, setSchedule] = useState(false)
   const [fireDate, setFireDate] = useState(() => new Date())
-  const [androidPicker, setAndroidPicker] = useState(false)
 
   // print-token flow
   const [token, setToken] = useState<string | null>(null)
@@ -79,7 +75,6 @@ const DebugNotification = () => {
     setBusy(false)
     setSchedule(false)
     setFireDate(new Date())
-    setAndroidPicker(false)
     setToken(null)
   }
 
@@ -142,123 +137,75 @@ const DebugNotification = () => {
         <Icon as={BellPlus} />
       </Button>
 
-      <BottomSheet
-        key="debug-notification-sheet"
-        index={open ? 0 : -1}
-        onDismiss={close}
-        enablePanDownToClose
-        snapPoints={["42%"]}>
-        <View className="gap-4 p-4">
-          <Text className="text-center text-lg font-semibold">Debug Notification</Text>
+      <NativeForm.Sheet open={open} onDismiss={close} fraction={0.5}>
+        {/* flow selection */}
+        {flow === null ? (
+          <NativeForm.Section
+            title="Debug Notification"
+            footer="Remote delivery runs through Expo. Printing the token lets you push to this device from your own API.">
+            <NativeForm.Button
+              icon="send"
+              title="Emulate Remote Notification"
+              onPress={() => setFlow("expo")}
+            />
+            <NativeForm.Button icon="key" title="Print Expo Push Token" onPress={() => void printToken()} />
+          </NativeForm.Section>
+        ) : null}
 
-          {/* flow selection */}
-          {flow === null && (
-            <View className="gap-3">
-              <Button onPress={() => setFlow("expo")} accessibilityLabel="Emulate a remote notification">
-                <Icon as={Send} />
-                <Text>Emulate Remote Notification</Text>
-              </Button>
-              <Button variant="outline" onPress={printToken} accessibilityLabel="Print the Expo push token">
-                <Icon as={KeyRound} />
-                <Text>Print Expo Push Token</Text>
-              </Button>
-              <Text className="text-center text-xs text-muted-foreground">
-                Remote delivery runs through Expo. Printing the token lets you push to this device from your
-                own API.
-              </Text>
-            </View>
-          )}
+        {/* option 1: full expo flow with an optional time selector */}
+        {flow === "expo" ? (
+          <>
+            <NativeForm.Section
+              title="Remote Notification"
+              footer={
+                schedule
+                  ? "If the chosen time has already passed, it is sent immediately."
+                  : "Sends a push to this device through Expo, emulating a real remote notification."
+              }>
+              <NativeForm.Toggle
+                icon="duration"
+                title="Schedule"
+                value={schedule}
+                onValueChange={setSchedule}
+              />
+              {schedule ? (
+                <NativeForm.Time
+                  icon="started"
+                  title="Delivery Time"
+                  value={fireDate}
+                  onValueChange={setFireDate}
+                />
+              ) : null}
+            </NativeForm.Section>
 
-          {/* option 1: full Expo flow + optional time selector */}
-          {flow === "expo" && (
-            <View className="gap-4">
-              <Text className="text-center text-sm text-muted-foreground">
-                Sends a push to this device through Expo, emulating a real remote notification.
-              </Text>
+            <NativeForm.Section>
+              <NativeForm.Button
+                icon="send"
+                title={busy ? "Sending…" : schedule ? "Schedule Notification" : "Send Notification"}
+                onPress={() => void sendExpoNotification()}
+                disabled={busy}
+              />
+              <NativeForm.Button title="Back" onPress={() => setFlow(null)} disabled={busy} />
+            </NativeForm.Section>
+          </>
+        ) : null}
 
-              {/* optional time selector */}
-              <View className="flex-row items-center justify-between">
-                <Text>Schedule for a specific time</Text>
-                <Switch checked={schedule} onCheckedChange={setSchedule} />
-              </View>
-
-              {schedule && (
-                <View className="items-center gap-2">
-                  {Platform.OS === "android" ? (
-                    <Button
-                      variant="outline"
-                      onPress={() => setAndroidPicker(true)}
-                      accessibilityLabel="Set the notification time">
-                      <Text>
-                        {fireDate.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}
-                      </Text>
-                    </Button>
-                  ) : (
-                    <DateTimePicker
-                      key="debug-fire-time"
-                      value={fireDate}
-                      onValueChange={(_event, selectedDate) => setFireDate(selectedDate)}
-                      mode="time"
-                      display="compact"
-                    />
-                  )}
-
-                  {Platform.OS === "android" && androidPicker && (
-                    <DateTimePicker
-                      key="debug-fire-time-android"
-                      value={fireDate}
-                      onValueChange={(_event, selectedDate) => {
-                        setFireDate(selectedDate)
-                        setAndroidPicker(false)
-                      }}
-                      onDismiss={() => setAndroidPicker(false)}
-                      mode="time"
-                    />
-                  )}
-
-                  <Text className="text-center text-xs text-muted-foreground">
-                    If the chosen time has already passed, it is sent immediately.
-                  </Text>
-                </View>
-              )}
-
-              <View className="gap-3">
-                <Button onPress={sendExpoNotification} disabled={busy}>
-                  {busy ? <ActivityIndicator /> : <Icon as={Send} />}
-                  <Text>{schedule ? "Schedule Notification" : "Send Notification"}</Text>
-                </Button>
-                <Button variant="ghost" onPress={() => setFlow(null)} disabled={busy}>
-                  <Text>Back</Text>
-                </Button>
-              </View>
-            </View>
-          )}
-
-          {/* option 2: printed token */}
-          {flow === "token" && (
-            <View className="gap-4">
-              {busy || !token ? (
-                <View className="items-center gap-2 py-4">
-                  <ActivityIndicator />
-                  <Text className="text-sm text-muted-foreground">Requesting token…</Text>
-                </View>
-              ) : (
-                <View className="gap-2">
-                  <Text className="text-center text-sm text-muted-foreground">
-                    Also printed to the console. Long-press to copy.
-                  </Text>
-                  <Text selectable className="text-center font-mono text-xs">
-                    {token}
-                  </Text>
-                </View>
-              )}
-              <Button variant="outline" onPress={close}>
-                <Text>Done</Text>
-              </Button>
-            </View>
-          )}
-        </View>
-      </BottomSheet>
+        {/* option 2: printed token */}
+        {flow === "token" ? (
+          busy || !token ? (
+            <NativeForm.Loading title="Requesting token…" />
+          ) : (
+            <>
+              <NativeForm.Section title="Expo Push Token" footer="Also printed to the console.">
+                <NativeForm.Row icon="key" title="Token" subtitle={token} />
+              </NativeForm.Section>
+              <NativeForm.Section>
+                <NativeForm.Button title="Done" onPress={close} />
+              </NativeForm.Section>
+            </>
+          )
+        ) : null}
+      </NativeForm.Sheet>
     </>
   )
 }
