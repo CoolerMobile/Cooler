@@ -57,6 +57,8 @@ export type FormRowProps = RowBase & {
   chevron?: boolean
   /** max lines for the subtitle */
   subtitleLines?: number
+  /** lets the subtitle be copied, text selection on ios and a copy button on android */
+  copyable?: boolean
 }
 
 export type FormToggleProps = RowBase & {

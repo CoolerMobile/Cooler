@@ -126,6 +126,7 @@ export const NativeIcons = {
     android: import("@expo/material-symbols/logout.xml"),
   }),
   more: Icon.select({ ios: "ellipsis", android: import("@expo/material-symbols/more_vert.xml") }),
+  copy: Icon.select({ ios: "doc.on.doc", android: import("@expo/material-symbols/content_copy.xml") }),
   sort: Icon.select({ ios: "arrow.up.arrow.down", android: import("@expo/material-symbols/sort.xml") }),
   trash: Icon.select({ ios: "trash", android: import("@expo/material-symbols/delete_forever.xml") }),
   reset: Icon.select({

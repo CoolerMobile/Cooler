@@ -43,6 +43,7 @@ import {
   frame,
   labelsHidden,
   lineLimit,
+  textSelection,
   listRowBackground,
   listRowInsets,
   monospacedDigit,
@@ -120,7 +121,8 @@ function RowLabel({
   title,
   subtitle,
   subtitleLines,
-}: Pick<FormRowProps, "icon" | "iconColor" | "title" | "subtitle" | "subtitleLines">) {
+  copyable,
+}: Pick<FormRowProps, "icon" | "iconColor" | "title" | "subtitle" | "subtitleLines" | "copyable">) {
   const text = (
     <VStack alignment="leading" spacing={2}>
       <Text modifiers={[primary]}>{title}</Text>
@@ -130,6 +132,7 @@ function RowLabel({
             font({ textStyle: "subheadline" }),
             secondary,
             ...(subtitleLines ? [lineLimit(subtitleLines)] : []),
+            ...(copyable ? [textSelection(true)] : []),
           ]}>
           {subtitle}
         </Text>

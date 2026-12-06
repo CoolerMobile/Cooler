@@ -9,6 +9,7 @@ import type {
   FormPickerProps,
   FormProgressProps,
   FormProps,
+  FormRowAction,
   FormRowProps,
   FormSectionProps,
   FormSegmentedProps,
@@ -18,6 +19,7 @@ import type {
   FormToggleProps,
 } from "@/components/native/form.types"
 import { RNHostView, TextInput } from "@expo/ui"
+import * as Clipboard from "expo-clipboard"
 import {
   Box,
   CircularProgressIndicator,
@@ -301,8 +303,29 @@ function RowShell({
  *
  * android rows skip the ios disclosure chevron and show actions as icon buttons
  */
-function Row({ value, valueColor, trailingIcon, actions, chevron: _chevron, ...props }: FormRowProps) {
+function Row({
+  value,
+  valueColor,
+  trailingIcon,
+  actions: rowActions,
+  chevron: _chevron,
+  copyable,
+  ...props
+}: FormRowProps) {
   const colors = useMaterialColors()
+  // compose text cannot be selected, so copyable subtitles get a copy button
+  const subtitle = props.subtitle
+  const actions: FormRowAction[] | undefined =
+    copyable && subtitle
+      ? [
+          ...(rowActions ?? []),
+          {
+            title: `Copy ${props.title}`,
+            icon: "copy",
+            onPress: () => void Clipboard.setStringAsync(subtitle),
+          },
+        ]
+      : rowActions
   const hasActions = Boolean(actions?.length)
 
   return (
