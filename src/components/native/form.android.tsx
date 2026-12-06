@@ -122,20 +122,35 @@ function FormContent({ children, onRefresh }: FormProps) {
 /**
  * material modal bottom sheet with a form as its content
  *
- * stays mounted until the hide animation finishes
+ * stays mounted until the hide animation finishes, and reopening during
+ * that animation presents a fresh sheet
  */
 function Sheet({ children, open, onDismiss }: FormSheetProps) {
   const sheetRef = useRef<ModalBottomSheetRef>(null)
   const [mounted, setMounted] = useState(open)
+  const [instance, setInstance] = useState(0)
+  const hiding = useRef(false)
 
   useEffect(() => {
     if (open) {
+      // a sheet still animating out cannot present again, so swap in a fresh one
+      if (hiding.current) {
+        hiding.current = false
+        setInstance((current) => current + 1)
+      }
       setMounted(true)
       return
     }
+
+    const sheet = sheetRef.current
+    if (!sheet) return
+
+    hiding.current = true
     let cancelled = false
-    void sheetRef.current?.hide().then(() => {
-      if (!cancelled) setMounted(false)
+    void sheet.hide().then(() => {
+      if (cancelled) return
+      hiding.current = false
+      setMounted(false)
     })
     return () => {
       cancelled = true
@@ -146,7 +161,12 @@ function Sheet({ children, open, onDismiss }: FormSheetProps) {
 
   return (
     <NativeHost style={{ position: "absolute" }} pointerEvents="none">
-      <ModalBottomSheet ref={sheetRef} onDismissRequest={onDismiss} showDragHandle skipPartiallyExpanded>
+      <ModalBottomSheet
+        key={instance}
+        ref={sheetRef}
+        onDismissRequest={onDismiss}
+        showDragHandle
+        skipPartiallyExpanded>
         <Column
           verticalArrangement={{ spacedBy: 24 }}
           modifiers={[fillMaxWidth(), verticalScroll(), padding(16, 0, 16, 24)]}>
