@@ -26,8 +26,8 @@ import {
   Trash,
   X,
 } from "lucide-react-native"
-import { useState } from "react"
-import { Alert, Pressable, SectionList, TextInput, View } from "react-native"
+import { useEffect, useRef, useState } from "react"
+import { Alert, AppState, Pressable, SectionList, TextInput, View } from "react-native"
 
 type ParsedData =
   | { type: "servers"; params: ServerData[] }
@@ -195,7 +195,20 @@ export default function Infra() {
   const [searchQuery, setSearchQuery] = useState("")
   const [openSwipeItemId, setOpenSwipeItemId] = useState<string | null>(null)
   const [serverIdBeingEdited, setServerIdBeingEdited] = useState<string | null>(null)
-  const [isRemovingServer, setIsRemovingServer] = useState(false)
+  const [serverBeingRemoved, setServerBeingRemoved] = useState<string | null>(null)
+
+  // synchronous copies, so alert callbacks never act on a stale render
+  const removingServer = useRef(false)
+  const foregroundSession = useRef(0)
+
+  // a background transition relocks the app, so any open removal
+  // confirmation belongs to a session that is no longer authorized
+  useEffect(() => {
+    const subscription = AppState.addEventListener("change", (state) => {
+      if (state === "background") foregroundSession.current += 1
+    })
+    return () => subscription.remove()
+  }, [])
 
   const serverBeingEdited = servers.find((server) => server.id === serverIdBeingEdited) ?? null
   const failedServers = new Set(failedServerIds)
@@ -320,20 +333,39 @@ export default function Infra() {
    * @param server server to remove
    */
   const confirmRemoveServer = (server: ServerData) => {
+    if (removingServer.current) {
+      Alert.alert("Removal in progress", "Wait for the current server to finish being removed.")
+      return
+    }
+
     const lostData = ["Overall configuration", "Scheduled deployments", "Notification rules", "API token"]
+    const session = foregroundSession.current
 
     Alert.alert(
       `Remove ${server.nickname}?`,
       `If you remove this server, its local data will be lost:\n\n${lostData.join("\n")}`,
       [
         { text: "Cancel", style: "cancel" },
-        { text: "Remove", style: "destructive", onPress: () => void handleRemoveServer(server.id) },
+        {
+          text: "Remove",
+          style: "destructive",
+          onPress: () => {
+            if (session !== foregroundSession.current) {
+              Alert.alert(
+                "Confirmation expired",
+                "Cooler was locked while this was open. Remove the server again to confirm."
+              )
+              return
+            }
+            void handleRemoveServer(server.id)
+          },
+        },
       ]
     )
   }
 
   const handleRemoveServer = async (serverId: string) => {
-    if (isRemovingServer) return
+    if (removingServer.current) return
 
     const server = useDataStore.getState().servers.find((item) => item.id === serverId)
     if (!server) {
@@ -341,7 +373,8 @@ export default function Infra() {
       return
     }
 
-    setIsRemovingServer(true)
+    removingServer.current = true
+    setServerBeingRemoved(server.nickname)
     try {
       await deleteNotificationsForServer(serverId)
       useDeploymentStore.getState().removeServerData(serverId, server.nickname)
@@ -354,7 +387,8 @@ export default function Infra() {
         error instanceof Error ? error.message : "The server's local data could not be removed."
       )
     } finally {
-      setIsRemovingServer(false)
+      removingServer.current = false
+      setServerBeingRemoved(null)
     }
   }
 
@@ -558,9 +592,11 @@ export default function Infra() {
         <View className="px-4">
           <View className="border-t border-border pt-4">
             <Text className="text-center text-xs text-muted-foreground">
-              {visibleCount === parsedData.params.length
-                ? `Total: ${parsedData.params.length}`
-                : `Showing ${visibleCount} of ${parsedData.params.length}`}
+              {serverBeingRemoved
+                ? `Removing ${serverBeingRemoved}…`
+                : visibleCount === parsedData.params.length
+                  ? `Total: ${parsedData.params.length}`
+                  : `Showing ${visibleCount} of ${parsedData.params.length}`}
             </Text>
           </View>
         </View>
