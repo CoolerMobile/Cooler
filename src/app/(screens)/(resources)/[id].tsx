@@ -17,7 +17,7 @@ import type { Resource } from "@/lib/types/coolify"
 import { upperFirstLetter } from "@/lib/utils"
 import { router, Stack, useLocalSearchParams } from "expo-router"
 import { useEffect, useRef, useState } from "react"
-import { Platform } from "react-native"
+import { Alert, Platform } from "react-native"
 
 type DetailType = "servers" | "instances" | "resources"
 type DetailState = "healthy" | "unhealthy" | "unknown"
@@ -196,6 +196,24 @@ export default function ResourceScreen() {
     }
   }
 
+  /**
+   * stop takes the resource down, so it asks first like the old destructive menu item did
+   *
+   * @param action resource action to run
+   */
+  const confirmResourceAction = (action: CoolifyResourceAction) => {
+    if (action !== "stop") {
+      void performResourceAction(action)
+      return
+    }
+
+    const name = isHidden || !selectedResource ? "This resource" : selectedResource.name
+    Alert.alert("Stop resource?", `${name} will stop running until it is started again.`, [
+      { text: "Cancel", style: "cancel" },
+      { text: "Stop", style: "destructive", onPress: () => void performResourceAction(action) },
+    ])
+  }
+
   // summary for whichever kind of item this is
   const summary: DetailSummary | null = server
     ? (() => {
@@ -352,7 +370,7 @@ export default function ResourceScreen() {
                     disabled={
                       pendingAction !== null || !canRequestCoolifyResourceAction(selectedResource, action)
                     }
-                    onPress={() => void performResourceAction(action)}
+                    onPress={() => confirmResourceAction(action)}
                   />
                 ))
               : null}
