@@ -1,70 +1,57 @@
-import { Button } from "@/components/ui/button";
-import BottomSheet from "@/components/ui/bottom-sheet";
-import { BrandIcon } from "@/components/custom/brand-icon";
-import { siGithub } from "simple-icons";
-import * as Linking from "expo-linking";
-import { useState } from "react";
-import { View } from "react-native";
-import { Text } from "@/components/ui/text";
-import Spacer from "@/components/custom/spacer";
+import { BrandIcon } from "@/components/custom/brand-icon"
+import { NativeForm } from "@/components/native/form"
+import { Button } from "@/components/ui/button"
+import * as Linking from "expo-linking"
+import { useState } from "react"
+import { siGithub } from "simple-icons"
 
+const REPOSITORY_URL = "https://github.com/CoolerMobile/Cooler"
+
+/**
+ * github header button, opening a native sheet about the source code and
+ * how data is handled
+ */
 export const SettingsGitHub = () => {
-  const [sourceOpen, setSourceOpen] = useState(false);
+  const [sourceOpen, setSourceOpen] = useState(false)
 
-  // github button
   return (
     <>
-      <Button variant="ghost" onPress={() => setSourceOpen(true)}>
+      <Button variant="ghost" onPress={() => setSourceOpen(true)} accessibilityLabel="Source code">
         <BrandIcon icon={siGithub} />
       </Button>
-      {/* source code sheet */}
-      <BottomSheet
-        key="source-code-sheet"
-        index={sourceOpen ? 0 : -1}
-        onDismiss={() => setSourceOpen(false)}
-        enablePanDownToClose
-        snapPoints={["55%"]}
-      >
-        <View className="gap-4 p-4">
-          <Text className="font-semibold text-lg text-center">Source Code</Text>
-          <Text className="text-muted-foreground">
-            The app is{" "}
-            <Text className="font-semibold">completely open-source</Text>, so
-            you can read the code in its entirety in its GitHub repository.
-          </Text>
-          <Text className="text-muted-foreground">
-            Your data is never distributed, sold, or otherwise shared with any
-            third-party entities. By default, every single bit of your data is
-            handled <Text className="font-semibold">100% on-device</Text>.
-          </Text>
 
-          <Text className="text-muted-foreground">
-            Aside from error reporting data, which does{" "}
-            <Text className="font-semibold">not</Text> include any of your own
-            data and is completely anonymised pre-flight, nothing leaves your
-            device unless you opt in.
-          </Text>
+      <NativeForm.Sheet open={sourceOpen} onDismiss={() => setSourceOpen(false)} fraction={0.75}>
+        <NativeForm.Section title="Source Code">
+          <NativeForm.Row
+            icon="github"
+            title="Completely Open Source"
+            subtitle="You can read the code in its entirety in its GitHub repository."
+          />
+          <NativeForm.Row
+            icon="device"
+            title="On-Device by Default"
+            subtitle="Your data is never distributed, sold, or otherwise shared with any third-party entities."
+          />
+          <NativeForm.Row
+            icon="bug"
+            title="Anonymous Error Reports"
+            subtitle="Error reports never include your own data and are anonymised pre-flight. Nothing else leaves your device unless you opt in."
+          />
+          <NativeForm.Row
+            icon="cloud"
+            title="Optional CoolerCloud"
+            subtitle="When signed in, your push token and Coolify notification events pass through your CoolerBridge to deliver push notifications."
+          />
+        </NativeForm.Section>
 
-          <Text className="text-muted-foreground">
-            If you sign into <Text className="font-semibold">CoolerCloud</Text>,
-            your push token and Coolify notification events pass through your
-            CoolerBridge to deliver push notifications. That integration is
-            entirely optional.
-          </Text>
-
-          <Spacer />
-
-          <Button
-            className="items-center"
-            onPress={async () =>
-              await Linking.openURL("https://github.com/CoolerMobile/Cooler")
-            }
-          >
-            <BrandIcon icon={siGithub} />
-            <Text>View Cooler on GitHub</Text>
-          </Button>
-        </View>
-      </BottomSheet>
+        <NativeForm.Section>
+          <NativeForm.Button
+            icon="github"
+            title="View Cooler on GitHub"
+            onPress={() => void Linking.openURL(REPOSITORY_URL)}
+          />
+        </NativeForm.Section>
+      </NativeForm.Sheet>
     </>
-  );
-};
+  )
+}
