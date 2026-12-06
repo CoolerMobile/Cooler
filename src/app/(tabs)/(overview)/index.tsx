@@ -1,12 +1,14 @@
 import { NewServerSheet } from "@/components/custom/new-server"
 import { NativeForm } from "@/components/native/form"
 import { useStatusColors } from "@/components/native/host"
+import { toolbarIcon } from "@/components/native/icons"
 import { HEALTH_PRESENTATION } from "@/components/native/status"
 import { refreshCoolifyData } from "@/lib/hooks/data/coolify"
 import { HealthStatus, useOverview } from "@/lib/hooks/data/overview"
 import { useDemoMode } from "@/lib/hooks/demo/mode"
 import { useDataStore } from "@/lib/stores/data"
-import { router } from "expo-router"
+import { isAppleDevice } from "@/lib/utils"
+import { router, Stack } from "expo-router"
 import { useState } from "react"
 
 const HEALTH_DESCRIPTION: Record<HealthStatus, string> = {
@@ -19,6 +21,7 @@ const HEALTH_DESCRIPTION: Record<HealthStatus, string> = {
 type InfraId = "servers" | "instances" | "resources"
 
 const openInfra = (id: InfraId) => router.navigate({ pathname: "/infra/[id]", params: { id } })
+const openNotifications = () => router.navigate("/notifications")
 
 export default function OverviewScreen() {
   // data
@@ -42,6 +45,31 @@ export default function OverviewScreen() {
   // ui
   return (
     <>
+      {/* notifications sit on the leading side on apple devices, beside add elsewhere */}
+      {isAppleDevice() ? (
+        <Stack.Toolbar placement="left">
+          <Stack.Toolbar.Button
+            icon={toolbarIcon("notify")}
+            accessibilityLabel="Notifications"
+            onPress={openNotifications}
+          />
+        </Stack.Toolbar>
+      ) : null}
+      <Stack.Toolbar placement="right">
+        {isAppleDevice() ? null : (
+          <Stack.Toolbar.Button
+            icon={toolbarIcon("notify")}
+            accessibilityLabel="Notifications"
+            onPress={openNotifications}
+          />
+        )}
+        <Stack.Toolbar.Button
+          icon={toolbarIcon("add")}
+          accessibilityLabel="Add a server"
+          onPress={() => setNewServerOpen(true)}
+        />
+      </Stack.Toolbar>
+
       <NativeForm onRefresh={refreshCoolifyData}>
         {isDemo && (
           <NativeForm.Section>
