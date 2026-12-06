@@ -3,6 +3,7 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { ensureSynced } from "./preflight"
 import { pickRelease, prepareReleaseArtifacts, reusableReleases, type ReusableRelease } from "./reuse-release"
+import { draftWhatsNew } from "./whats-new"
 
 type Platform = "android" | "ios"
 
@@ -86,7 +87,9 @@ const usage = [
   "for review and must be confirmed before building, then becomes the TestFlight What to",
   "Test, the Google Play release notes and, with --push-metadata, the App Store What's",
   "New. It reuses releaseNotes from store.config.json if edited since the last release,",
-  "else drafts them from commits. Set WHATS_NEW_YES=1 to skip the prompt (non-interactive).",
+  "else opencode drafts user-facing copy from the commits since the last stable release",
+  "(scripts/whats-new.ts; r at the prompt redrafts). Set WHATS_NEW_YES=1 to skip the",
+  "prompt (non-interactive).",
   "",
   "Store listings are pushed only on demand: add --push-metadata.",
   "For Android, the Google Play listing (metadata/android, fastlane supply layout) goes",
@@ -534,7 +537,8 @@ const releaseNotesAt = (reference: string, locale: string): string => {
 // the TestFlight What to Test and the Google Play release notes. Reuses releaseNotes
 // in store.config.json only when they were edited since the last release (e.g. notes
 // polished by the app-store-submit skill), since the release commit keeps the previous
-// release's notes; otherwise drafts them from commits. No em-dashes.
+// release's notes; otherwise opencode drafts user-facing copy from the commits
+// (scripts/whats-new.ts), falling back to the commit draft. No em-dashes.
 // Returns whether store.config.json was modified (so the --eas path can commit it).
 // Aborts the whole run (exit 0) if the notes are not approved.
 // store users never saw nightlies, so the notes cover everything since the last
@@ -568,9 +572,10 @@ const reviewWhatsNew = (end = "HEAD"): { wroteStoreConfig: boolean } => {
 
   let notes: string
   let source: string
-  let wroteStoreConfig = false
+  let generated = false
 
   const reference = latestStableTag(end) ?? latestReleaseReference()
+  const range = reference ? `${reference}..${end}` : end
 
   // notes left over from the previous release are stale, only reuse edited ones;
   // the release commit carries what that release shipped
@@ -581,43 +586,54 @@ const reviewWhatsNew = (end = "HEAD"): { wroteStoreConfig: boolean } => {
     notes = stripDashes(existing)
     source = `existing store.config.json (${primaryLocale})`
   } else {
-    const range = reference ? `${reference}..${end}` : end
-    const script = join(root, ".claude", "skills", "app-store-submit", "whats-new.sh")
-    notes = stripDashes(run("bash", [script, "--notes", range], true).trim()) || "Bug fixes and improvements."
-    for (const locale of locales) info[locale] = { ...info[locale], releaseNotes: notes }
-    writeFileSync(storeConfigPath, `${JSON.stringify(storeConfig, null, 2)}\n`)
-    wroteStoreConfig = true
-    source = `generated from commits (${range})`
+    ;({ notes, source } = draftWhatsNew(range))
+    generated = true
   }
 
-  console.log(`\n===== Release notes ("What's New")  [${source}] =====\n`)
-  console.log(notes)
-  console.log(`\n==============================================\n`)
-
   const assumeYes = process.env.WHATS_NEW_YES === "1"
-  let approved = assumeYes
 
-  if (assumeYes) {
-    console.log("WHATS_NEW_YES=1 set; continuing without a prompt.")
-  } else if (!process.stdin.isTTY) {
+  if (!assumeYes && !process.stdin.isTTY) {
     fail(
       "Cannot confirm release notes without a terminal. Re-run `bun release` interactively, " +
         "or review store.config.json and set WHATS_NEW_YES=1."
     )
-  } else {
-    const answer = (prompt("Proceed with these release notes? [y/N]") ?? "").trim().toLowerCase()
-    approved = answer === "y" || answer === "yes"
   }
 
-  if (!approved) {
-    if (wroteStoreConfig) writeFileSync(storeConfigPath, originalStoreConfig)
+  // a draft is only written once approved, so an interrupted run leaves nothing behind
+  for (;;) {
+    console.log(`\n===== Release notes ("What's New")  [${source}] =====\n`)
+    console.log(notes)
+    console.log(`\n==============================================\n`)
+
+    if (assumeYes) {
+      console.log("WHATS_NEW_YES=1 set; continuing without a prompt.")
+      break
+    }
+
+    const answer = (prompt(`Proceed with these release notes? ${generated ? "[y/N/r to redraft]" : "[y/N]"}`) ?? "")
+      .trim()
+      .toLowerCase()
+
+    if (answer === "y" || answer === "yes") {
+      break
+    }
+
+    if (generated && (answer === "r" || answer === "redraft")) {
+      ;({ notes, source } = draftWhatsNew(range))
+      continue
+    }
+
     console.log(
-      "Aborted. Edit store.config.json (or run the app-store-submit skill to polish the notes), then re-run."
+      "Aborted. Edit releaseNotes in store.config.json (or run the app-store-submit skill to polish the notes), then re-run."
     )
     process.exit(0)
   }
 
-  if (wroteStoreConfig) {
+  const wroteStoreConfig = generated
+
+  if (generated) {
+    for (const locale of locales) info[locale] = { ...info[locale], releaseNotes: notes }
+    writeFileSync(storeConfigPath, `${JSON.stringify(storeConfig, null, 2)}\n`)
     run("bunx", ["eas-cli@latest", "metadata:lint"])
   }
 
