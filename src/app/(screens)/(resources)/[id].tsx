@@ -327,7 +327,7 @@ export default function ResourceScreen() {
           title="Details"
           footer={isHidden ? "Values are hidden. Flip or shake your phone to show them." : undefined}>
           {summary.rows.map(([label, value]) => (
-            <NativeForm.Row key={label} title={label} subtitle={mask(value)} />
+            <NativeForm.Row key={label} title={label} subtitle={mask(value)} copyable={!isHidden} />
           ))}
         </NativeForm.Section>
 

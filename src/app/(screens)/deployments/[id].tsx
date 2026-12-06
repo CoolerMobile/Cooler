@@ -234,7 +234,7 @@ export default function DeploymentDetailScreen() {
             value={started.format("HH:mm:ss")}
           />
           <NativeForm.Row icon="duration" title="Duration" value={deploymentDuration(deployment)} />
-          <NativeForm.Row icon="identifier" title="Deployment ID" subtitle={deployment.uuid} />
+          <NativeForm.Row icon="identifier" title="Deployment ID" subtitle={deployment.uuid} copyable />
         </NativeForm.Section>
 
         {/* actions */}
