@@ -2,6 +2,7 @@ import { ActiveIndicator, STATUS_LABELS } from "@/components/custom/deployments/
 import { NativeForm } from "@/components/native/form"
 import { useStatusColors } from "@/components/native/host"
 import { DEPLOYMENT_STATUS_PRESENTATION } from "@/components/native/status"
+import { useNativeSurfaces } from "@/components/native/surfaces"
 import { BottomSheet } from "@/components/ui/bottom-sheet"
 import { Button } from "@/components/ui/button"
 import { Icon } from "@/components/ui/icon"
@@ -294,6 +295,7 @@ function DeploymentLogsSheet({
   onClose: () => void
 }) {
   const logScrollRef = useRef<ScrollView>(null)
+  const surfaces = useNativeSurfaces()
   const active = ["queued", "running"].includes(deployment.status)
   const logLines = deployment.logs ? deployment.logs.split(/\r\n|\r|\n/) : []
   const lineCount = logLines.length
@@ -347,7 +349,8 @@ function DeploymentLogsSheet({
         {deployment.logs ? (
           <ScrollView
             ref={logScrollRef}
-            className="flex-1 rounded-xl border border-border bg-card"
+            className="flex-1"
+            style={{ borderRadius: 26, backgroundColor: surfaces.card }}
             contentContainerClassName="py-3"
             showsVerticalScrollIndicator>
             {logLines.map((line, index) => (
@@ -362,7 +365,9 @@ function DeploymentLogsSheet({
             ))}
           </ScrollView>
         ) : (
-          <View className="flex-1 items-center justify-center gap-2 rounded-xl border border-border bg-card p-6">
+          <View
+            className="flex-1 items-center justify-center gap-2 p-6"
+            style={{ borderRadius: 26, backgroundColor: surfaces.card }}>
             <Icon as={TerminalSquare} size={26} className="text-muted-foreground" />
             <Text className="text-center text-sm text-muted-foreground">
               {!deployment.logsAvailable
