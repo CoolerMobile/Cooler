@@ -75,7 +75,7 @@ bun release --nightly --eas
 bun release --nightly --eas patch
 ```
 
-With `--eas`, the local command only pushes the selected branch and dispatches `.github/workflows/release.yml`. The workflow bumps and commits the version, queues an Android EAS build, downloads its artifact, and publishes the GitHub Release. Nightly releases are prereleases and are never scheduled automatically.
+With `--eas`, the local command only pushes the selected branch and dispatches `.github/workflows/release.yml`. The workflow bumps and commits the version, queues EAS builds for both platforms (unless `--android` or `--ios` narrows it), downloads the artifacts, and publishes the GitHub Release. Nightly releases are prereleases and are never scheduled automatically.
 
 The Android build is retried at most once if it fails. Release profiles produce installable `.apk` files named `Cooler-<channel>-<version>-android.apk`. Cloud builds require the repository's `EXPO_TOKEN` secret and EAS signing credentials; local builds require locally configured signing credentials.
 

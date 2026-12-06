@@ -54,7 +54,7 @@ The common flows are aliased so you do not have to remember the flags. `:store` 
 | `bun run release:store` (`just release-store`) | `--ios --android --push-metadata --review` | Full store release: local builds, both listings pushed (What's New reviewed first), then every testing track and both store reviews (see `--review` below) |
 | `bun run release:eas` | `--eas` | Remote CI builds (both platforms) → TestFlight and Google Play |
 | `bun run release:eas:store` | `--eas --push-metadata` | Review What's New locally and push the Play listing from this machine, then CI builds → TestFlight and Google Play → push App Store metadata |
-| `bun run release:nightly` | `--ios --nightly` | Internal nightly (never submitted) |
+| `bun run release:nightly` | `--nightly` | Internal nightly for both platforms (never submitted) |
 | `bun run release:bump` | `--bump-only` | Just compute/write the next version |
 
 Use bare `bun release …` with raw flags for anything else (Android, both platforms, explicit combos).
@@ -75,8 +75,8 @@ bun release --eas --ios --push-metadata
 # both platforms, explicit version:
 bun release --android --ios 1.3.3
 
-# internal nightly (never submitted):
-bun release --ios --nightly
+# internal nightly for both platforms (never submitted):
+bun release --nightly
 
 # just compute/write the next version (no build):
 bun release --bump-only

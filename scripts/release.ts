@@ -46,7 +46,7 @@ const usage = [
   "  --ios         Build only for iOS",
   "  --submit      Submit iOS to TestFlight and Android to Google Play",
   "  --nightly     Create a nightly/internal build",
-  "  --eas           Dispatch the existing EAS GitHub workflow (both platforms unless --android or --ios)",
+  "  --eas           Dispatch the existing EAS GitHub workflow",
   "  --local         Build locally (the default)",
   "  --bump-only     Only update app and native versions, then print the new version",
   "  --push-metadata Also push the store listings: App Store Connect (listing + What's New)",
@@ -55,6 +55,9 @@ const usage = [
   "                  every TestFlight group (with beta app review) and App Store review",
   "                  for iOS, internal testing and production for Android. Needs",
   "                  --push-metadata; local builds only",
+  "",
+  "Every release and nightly, local or --eas, builds both platforms unless --android or",
+  "--ios narrows it.",
   "",
   "Every build first checks that the working tree is clean and in step with origin,",
   "offering to push unpushed commits (or fast-forward a branch that is behind).",
@@ -116,9 +119,9 @@ const submit = !nightly && !bumpOnly
 const pushMetadata = args.includes("--push-metadata")
 const review = args.includes("--review")
 
-// --android --ios (in either order) targets both platforms in one run, and an
-// --eas release builds both unless --android or --ios narrows it
-const both = (ios && android) || (useEas && !ios && !android)
+// every release and nightly, local or --eas, builds both platforms unless
+// --android or --ios narrows it; passing both flags also means both
+const both = ios === android
 
 const knownFlags = new Set([
   "--eas",
@@ -440,15 +443,7 @@ const branch = currentBranch()
 
 const channel = nightly ? "nightly" : "release"
 
-const platforms: Platform[] = both
-  ? ["android", "ios"]
-  : ios
-    ? ["ios"]
-    : android
-      ? ["android"]
-      : submit
-        ? ["android", "ios"]
-        : ["android"]
+const platforms: Platform[] = both ? ["android", "ios"] : ios ? ["ios"] : ["android"]
 
 // --push-metadata also covers the google play listing whenever android is submitted
 const pushPlayListing = pushMetadata && submit && platforms.includes("android")

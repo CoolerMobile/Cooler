@@ -19,7 +19,7 @@
     "release:store": "bun scripts/release.ts --ios --android --push-metadata --review",
     "release:eas": "bun scripts/release.ts --eas",
     "release:eas:store": "bun scripts/release.ts --eas --push-metadata",
-    "release:nightly": "bun scripts/release.ts --ios --nightly",
+    "release:nightly": "bun scripts/release.ts --nightly",
     "release:bump": "bun scripts/release.ts --bump-only",
     "test": "bun test",
     "cloud:keys": "bun dev/coolercloud/keys.ts",
