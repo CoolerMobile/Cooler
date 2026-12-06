@@ -88,6 +88,20 @@ export const NativeIcons = {
   }),
   refresh: Icon.select({ ios: "arrow.clockwise", android: import("@expo/material-symbols/refresh.xml") }),
   edit: Icon.select({ ios: "pencil", android: import("@expo/material-symbols/edit.xml") }),
+  commit: Icon.select({ ios: "arrow.triangle.branch", android: import("@expo/material-symbols/commit.xml") }),
+  trigger: Icon.select({ ios: "bolt", android: import("@expo/material-symbols/bolt.xml") }),
+  duration: Icon.select({ ios: "timer", android: import("@expo/material-symbols/timer.xml") }),
+  started: Icon.select({ ios: "calendar", android: import("@expo/material-symbols/calendar_today.xml") }),
+  identifier: Icon.select({ ios: "number", android: import("@expo/material-symbols/tag.xml") }),
+  terminal: Icon.select({ ios: "terminal", android: import("@expo/material-symbols/terminal.xml") }),
+  redeploy: Icon.select({
+    ios: "arrow.clockwise.circle",
+    android: import("@expo/material-symbols/replay.xml"),
+  }),
+  rollback: Icon.select({
+    ios: "arrow.uturn.backward.circle",
+    android: import("@expo/material-symbols/history.xml"),
+  }),
   sort: Icon.select({ ios: "arrow.up.arrow.down", android: import("@expo/material-symbols/sort.xml") }),
   trash: Icon.select({ ios: "trash", android: import("@expo/material-symbols/delete_forever.xml") }),
   reset: Icon.select({

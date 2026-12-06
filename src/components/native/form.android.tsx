@@ -49,7 +49,16 @@ import {
   verticalScroll,
 } from "@expo/ui/jetpack-compose/modifiers"
 import { BACKGROUND } from "@/lib/theme"
-import { Children, isValidElement, useEffect, useRef, useState, type ReactNode } from "react"
+import {
+  Children,
+  Fragment,
+  isValidElement,
+  useEffect,
+  useRef,
+  useState,
+  type ReactElement,
+  type ReactNode,
+} from "react"
 import type { ImageSourcePropType } from "react-native"
 
 export type * from "@/components/native/form.types"
@@ -178,11 +187,27 @@ function Sheet({ children, open, onDismiss }: FormSheetProps) {
 }
 
 /**
+ * section rows, with fragments unwrapped so each row is clipped on its own
+ *
+ * @param children section children
+ *
+ * @returns {ReactElement[]} rows
+ */
+const flattenRows = (children: ReactNode): ReactElement[] =>
+  Children.toArray(children).flatMap((child) =>
+    !isValidElement(child)
+      ? []
+      : child.type === Fragment
+        ? flattenRows((child.props as { children?: ReactNode }).children)
+        : [child]
+  )
+
+/**
  * form section, rows are clipped into a connected group
  */
 function Section({ children, title, footer }: FormSectionProps) {
   const colors = useMaterialColors()
-  const rows = Children.toArray(children).filter(isValidElement)
+  const rows = flattenRows(children)
 
   return (
     <Column verticalArrangement={{ spacedBy: 4 }} modifiers={[fillMaxWidth()]}>
