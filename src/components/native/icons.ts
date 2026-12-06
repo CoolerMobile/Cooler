@@ -86,6 +86,8 @@ export const NativeIcons = {
     ios: "line.3.horizontal.decrease.circle",
     android: import("@expo/material-symbols/filter_list.xml"),
   }),
+  refresh: Icon.select({ ios: "arrow.clockwise", android: import("@expo/material-symbols/refresh.xml") }),
+  edit: Icon.select({ ios: "pencil", android: import("@expo/material-symbols/edit.xml") }),
   sort: Icon.select({ ios: "arrow.up.arrow.down", android: import("@expo/material-symbols/sort.xml") }),
   trash: Icon.select({ ios: "trash", android: import("@expo/material-symbols/delete_forever.xml") }),
   reset: Icon.select({

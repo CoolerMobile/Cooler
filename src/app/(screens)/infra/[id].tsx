@@ -1,10 +1,10 @@
-import { DataList } from "@/components/custom/data/list"
-import { ListItem } from "@/components/custom/data/list-item"
 import { NewServerSheet } from "@/components/custom/new-server"
+import { NativeForm } from "@/components/native/form"
+import { useStatusColors } from "@/components/native/host"
+import { NativeIcons } from "@/components/native/icons"
 import { Button } from "@/components/ui/button"
 import { Icon } from "@/components/ui/icon"
 import { MenuView } from "@/components/ui/menu"
-import { Text } from "@/components/ui/text"
 import { refreshCoolifyData } from "@/lib/hooks/data/coolify"
 import { useScreenOptions } from "@/lib/hooks/screen-options"
 import { ServerData } from "@/lib/hooks/servers/connection"
@@ -12,76 +12,29 @@ import { useDataStore } from "@/lib/stores/data"
 import { useDeploymentStore } from "@/lib/stores/deployments"
 import { deleteNotificationsForServer } from "@/lib/storage/notifications"
 import { Instance, Resource } from "@/lib/types/coolify"
-import { Icon as ExpoIcon } from "@expo/ui"
 import { upperFirstLetter } from "@/lib/utils"
 import { router, Stack, useLocalSearchParams } from "expo-router"
-import {
-  Component,
-  Ellipsis,
-  Library,
-  LucideIcon,
-  Pencil,
-  Search,
-  Server,
-  Trash,
-  X,
-} from "lucide-react-native"
+import { Ellipsis } from "lucide-react-native"
 import { useEffect, useRef, useState } from "react"
-import { Alert, AppState, Pressable, SectionList, TextInput, View } from "react-native"
+import { Alert, AppState, Platform } from "react-native"
 
-type ParsedData =
-  | { type: "servers"; params: ServerData[] }
-  | { type: "resources"; params: Resource[] }
-  | { type: "instances"; params: Instance[] }
+type InfraType = "servers" | "instances" | "resources"
 
 type ItemState = "healthy" | "unhealthy" | "unknown"
 type ItemFilter = "all" | ItemState
 type ItemOrder = "ascending" | "descending"
-type ResourceListRow =
-  { kind: "project"; key: string; title: string } | { kind: "resource"; key: string; resource: Resource }
 
-type ResourceServerSection = {
+type ResourceSection = {
   key: string
   title: string
-  connectionName: string | null
-  data: ResourceListRow[]
+  resources: Resource[]
 }
 
-const ITEM_STATE_CLASSES: Record<ItemState, { icon: string; container: string }> = {
-  healthy: {
-    icon: "text-emerald-600 dark:text-emerald-400",
-    container: "bg-emerald-500/10",
-  },
-  unhealthy: {
-    icon: "text-red-600 dark:text-red-400",
-    container: "bg-red-500/10",
-  },
-  unknown: {
-    icon: "text-muted-foreground",
-    container: "bg-muted",
-  },
-}
-
-const ItemIcon = ({ icon, state }: { icon: LucideIcon; state: ItemState }) => {
-  const classes = ITEM_STATE_CLASSES[state]
-
-  return (
-    <View className={`h-10 w-10 items-center justify-center rounded-full ${classes.container}`}>
-      <Icon as={icon} size={20} className={classes.icon} />
-    </View>
-  )
-}
-
-const EmptyList = ({ searching }: { searching: boolean }) => (
-  <View className="flex-1 items-center justify-center gap-2 px-6">
-    <Text className="text-lg font-semibold">{searching ? "No matches" : "No items"}</Text>
-    <Text className="text-center text-muted-foreground">
-      {searching
-        ? "Try another search or adjust the active filter."
-        : "Nothing is currently available in this list."}
-    </Text>
-  </View>
-)
+const STATE_TONE = {
+  healthy: "success",
+  unhealthy: "danger",
+  unknown: "neutral",
+} as const satisfies Record<ItemState, string>
 
 const InfraMoreMenu = ({
   filter,
@@ -97,103 +50,70 @@ const InfraMoreMenu = ({
   onFilterChange: (filter: ItemFilter) => void
   onOrderChange: (order: ItemOrder) => void
   onRefresh: () => void
-}) => {
-  const icons = {
-    refresh: ExpoIcon.select({
-      ios: "arrow.clockwise",
-      android: import("@expo/material-symbols/refresh.xml"),
-    }),
-    filter: ExpoIcon.select({
-      ios: "line.3.horizontal.decrease",
-      android: import("@expo/material-symbols/filter_alt.xml"),
-    }),
-    ordering: ExpoIcon.select({
-      ios: "arrow.up.arrow.down",
-      android: import("@expo/material-symbols/sort.xml"),
-    }),
-  }
-
-  return (
-    <MenuView
-      onPressAction={({ nativeEvent }) => {
-        const action = nativeEvent.event
-        if (["all", "healthy", "unhealthy", "unknown"].includes(action)) {
-          onFilterChange(action as ItemFilter)
-        } else if (action === "ascending" || action === "descending") {
-          onOrderChange(action)
-        } else if (action === "refresh") {
-          onRefresh()
-        }
-      }}
-      actions={[
-        {
-          id: "refresh",
-          title: isRefreshing ? "Refreshing…" : "Refresh",
-          image: icons.refresh,
-          attributes: { disabled: isRefreshing },
-        },
-        {
-          id: "filter",
-          title: "Filter",
-          image: icons.filter,
-          subactions: [
-            { id: "all", title: "All", state: filter === "all" ? "on" : "off" },
-            { id: "healthy", title: "Healthy", state: filter === "healthy" ? "on" : "off" },
-            { id: "unhealthy", title: "Needs Attention", state: filter === "unhealthy" ? "on" : "off" },
-            { id: "unknown", title: "Unknown", state: filter === "unknown" ? "on" : "off" },
-          ],
-        },
-        {
-          id: "ordering",
-          title: "Ordering",
-          image: icons.ordering,
-          subactions: [
-            {
-              id: "ascending",
-              title: "Name: A–Z",
-              state: order === "ascending" ? "on" : "off",
-            },
-            {
-              id: "descending",
-              title: "Name: Z–A",
-              state: order === "descending" ? "on" : "off",
-            },
-          ],
-        },
-      ]}>
-      <Button variant="ghost" accessibilityLabel="More list options">
-        <Icon as={Ellipsis} />
-      </Button>
-    </MenuView>
-  )
-}
+}) => (
+  <MenuView
+    onPressAction={({ nativeEvent }) => {
+      const action = nativeEvent.event
+      if (["all", "healthy", "unhealthy", "unknown"].includes(action)) {
+        onFilterChange(action as ItemFilter)
+      } else if (action === "ascending" || action === "descending") {
+        onOrderChange(action)
+      } else if (action === "refresh") {
+        onRefresh()
+      }
+    }}
+    actions={[
+      {
+        id: "refresh",
+        title: isRefreshing ? "Refreshing…" : "Refresh",
+        image: NativeIcons.refresh,
+        attributes: { disabled: isRefreshing },
+      },
+      {
+        id: "filter",
+        title: "Filter",
+        image: NativeIcons.filter,
+        subactions: [
+          { id: "all", title: "All", state: filter === "all" ? "on" : "off" },
+          { id: "healthy", title: "Healthy", state: filter === "healthy" ? "on" : "off" },
+          { id: "unhealthy", title: "Needs Attention", state: filter === "unhealthy" ? "on" : "off" },
+          { id: "unknown", title: "Unknown", state: filter === "unknown" ? "on" : "off" },
+        ],
+      },
+      {
+        id: "ordering",
+        title: "Ordering",
+        image: NativeIcons.sort,
+        subactions: [
+          { id: "ascending", title: "Name: A–Z", state: order === "ascending" ? "on" : "off" },
+          { id: "descending", title: "Name: Z–A", state: order === "descending" ? "on" : "off" },
+        ],
+      },
+    ]}>
+    <Button variant="ghost" accessibilityLabel="More list options">
+      <Icon as={Ellipsis} />
+    </Button>
+  </MenuView>
+)
 
 export default function Infra() {
   // screen options
   const { options } = useScreenOptions()
+  const statusColors = useStatusColors()
 
   // params
-  const { id } = useLocalSearchParams<{
-    id: "servers" | "instances" | "resources"
-  }>()
+  const { id } = useLocalSearchParams<{ id: InfraType }>()
 
-  // Live store data replaces the navigation snapshot after a refresh.
+  // live store data replaces the navigation snapshot after a refresh
   const servers = useDataStore((state) => state.servers)
   const resources = useDataStore((state) => state.resources)
   const instances = useDataStore((state) => state.instances)
   const failedServerIds = useDataStore((state) => state.failedServerIds)
-  const parsedData: ParsedData =
-    id === "servers"
-      ? { type: id, params: servers }
-      : id === "resources"
-        ? { type: id, params: resources }
-        : { type: id, params: instances }
 
   const [filter, setFilter] = useState<ItemFilter>("all")
   const [order, setOrder] = useState<ItemOrder>("ascending")
   const [isRefreshing, setIsRefreshing] = useState(false)
   const [searchQuery, setSearchQuery] = useState("")
-  const [openSwipeItemId, setOpenSwipeItemId] = useState<string | null>(null)
   const [serverIdBeingEdited, setServerIdBeingEdited] = useState<string | null>(null)
   const [serverBeingRemoved, setServerBeingRemoved] = useState<string | null>(null)
 
@@ -226,6 +146,7 @@ export default function Infra() {
         : item.health === "unknown"
           ? "unknown"
           : "unhealthy"
+  const instanceState = (item: Instance): ItemState => (item.isReachable ? "healthy" : "unhealthy")
   const resourceState = (item: Resource): ItemState =>
     !item.isReachable
       ? "unhealthy"
@@ -256,75 +177,43 @@ export default function Infra() {
       connection?.endpoint
     )
   }
-  const byName = <T extends { name?: string; nickname?: string }>(a: T, b: T) => {
-    const comparison = (a.name ?? a.nickname ?? "").localeCompare(b.name ?? b.nickname ?? "")
+  const compareNames = (a: string, b: string) => {
+    const comparison = a.localeCompare(b)
     return order === "ascending" ? comparison : -comparison
   }
 
-  const resourceSections = (items: Resource[]): ResourceServerSection[] => {
-    const resourcesByServer = new Map<string, Resource[]>()
+  /**
+   * one section per server and project, ordered by name
+   *
+   * @param items matching resources
+   *
+   * @returns {ResourceSection[]} sections
+   */
+  const resourceSections = (items: Resource[]): ResourceSection[] => {
+    const sections = new Map<string, ResourceSection & { server: string; project: string }>()
 
-    for (const item of items) {
-      const serverResources = resourcesByServer.get(item.instanceId) ?? []
-      serverResources.push(item)
-      resourcesByServer.set(item.instanceId, serverResources)
+    for (const resource of items) {
+      const instance = instancesById.get(resource.instanceId)
+      const connection = connectionsById.get(resource.connectionId)
+      const server = instance?.name ?? connection?.nickname ?? "Unknown server"
+      const project = resource.projectName ?? "Unknown project"
+      const key = `${resource.instanceId}:${resource.projectId ?? "unknown-project"}`
+
+      const section = sections.get(key)
+      if (section) section.resources.push(resource)
+      else sections.set(key, { key, title: `${server} · ${project}`, server, project, resources: [resource] })
     }
 
-    return [...resourcesByServer.entries()]
-      .map(([instanceId, serverResources]) => {
-        const instance = instancesById.get(instanceId)
-        const connection = connectionsById.get(serverResources[0]?.connectionId ?? "")
-        const resourcesByProject = new Map<string, { title: string; resources: Resource[] }>()
-
-        for (const resource of serverResources) {
-          const projectKey = resource.projectId ?? `${resource.connectionId}:unknown-project`
-          const project = resourcesByProject.get(projectKey) ?? {
-            title: resource.projectName ?? "Unknown project",
-            resources: [],
-          }
-          project.resources.push(resource)
-          resourcesByProject.set(projectKey, project)
-        }
-
-        const data = [...resourcesByProject.entries()]
-          .sort(([, a], [, b]) => {
-            const comparison = a.title.localeCompare(b.title)
-            return order === "ascending" ? comparison : -comparison
-          })
-          .flatMap<ResourceListRow>(([projectKey, project]) => [
-            { kind: "project", key: `project:${instanceId}:${projectKey}`, title: project.title },
-            ...project.resources.sort(byName).map<ResourceListRow>((resource) => ({
-              kind: "resource",
-              key: resource.id,
-              resource,
-            })),
-          ])
-
-        return {
-          key: instanceId,
-          title: instance?.name ?? connection?.nickname ?? "Unknown server",
-          connectionName: connection?.nickname ?? null,
-          data,
-        }
-      })
-      .sort((a, b) => {
-        const comparison = a.title.localeCompare(b.title)
-        return order === "ascending" ? comparison : -comparison
-      })
+    return [...sections.values()]
+      .sort((a, b) => compareNames(a.server, b.server) || compareNames(a.project, b.project))
+      .map(({ key, title, resources: sectionResources }) => ({
+        key,
+        title,
+        resources: sectionResources.sort((a, b) => compareNames(a.name, b.name)),
+      }))
   }
 
-  const visibleCount =
-    parsedData.type === "servers"
-      ? parsedData.params.filter((item) => stateMatches(serverState(item)) && serverMatchesSearch(item))
-          .length
-      : parsedData.type === "instances"
-        ? parsedData.params.filter(
-            (item) => stateMatches(item.isReachable ? "healthy" : "unhealthy") && instanceMatchesSearch(item)
-          ).length
-        : parsedData.params.filter((item) => stateMatches(resourceState(item)) && resourceMatchesSearch(item))
-            .length
-
-  const openDetails = (type: ParsedData["type"], itemId: string) =>
+  const openDetails = (type: InfraType, itemId: string) =>
     router.navigate({ pathname: "/(screens)/(resources)/[id]", params: { id: itemId, type } })
 
   /**
@@ -379,7 +268,6 @@ export default function Infra() {
       await deleteNotificationsForServer(serverId)
       useDeploymentStore.getState().removeServerData(serverId, server.nickname)
       useDataStore.getState().removeServerData(serverId)
-      setOpenSwipeItemId(null)
       Alert.alert("Server removed", `${server.nickname} and its local data were removed.`)
     } catch (error) {
       Alert.alert(
@@ -402,148 +290,121 @@ export default function Infra() {
     }
   }
 
+  // matching items
+  const matchingServers =
+    id === "servers"
+      ? servers
+          .filter((item) => stateMatches(serverState(item)) && serverMatchesSearch(item))
+          .sort((a, b) => compareNames(a.nickname, b.nickname))
+      : []
+  const matchingInstances =
+    id === "instances"
+      ? instances
+          .filter((item) => stateMatches(instanceState(item)) && instanceMatchesSearch(item))
+          .sort((a, b) => compareNames(a.name, b.name))
+      : []
+  const matchingResources =
+    id === "resources"
+      ? resources.filter((item) => stateMatches(resourceState(item)) && resourceMatchesSearch(item))
+      : []
+
+  const total = id === "servers" ? servers.length : id === "instances" ? instances.length : resources.length
+  const visibleCount = matchingServers.length + matchingInstances.length + matchingResources.length
+  const countFooter = serverBeingRemoved
+    ? `Removing ${serverBeingRemoved}…`
+    : visibleCount === total
+      ? `Total: ${total}`
+      : `Showing ${visibleCount} of ${total}`
+
   // list ui
   const renderList = () => {
-    switch (parsedData.type) {
-      case "servers": {
-        const matchingServers = parsedData.params
-          .filter((item) => stateMatches(serverState(item)) && serverMatchesSearch(item))
-          .sort(byName)
-
-        if (matchingServers.length === 0) return <EmptyList searching={Boolean(normalizedSearch)} />
-
-        return (
-          <>
-            <DataList
-              data={matchingServers}
-              keyExtractor={(item) => item.id}
-              renderItem={({ item }) => (
-                <ListItem
-                  title={item.nickname}
-                  description={item.endpoint}
-                  leading={<ItemIcon icon={Server} state={serverState(item)} />}
-                  onPress={() => openDetails("servers", item.id)}
-                  swipeableKey={item.id}
-                  swipeActions={[
-                    // edit details
-                    {
-                      icon: Pencil,
-                      variant: "default",
-                      accessibilityLabel: `Edit ${item.nickname}`,
-                      side: "right",
-                      onPress: () => setServerIdBeingEdited(item.id),
-                    },
-
-                    // remove server
-                    {
-                      icon: Trash,
-                      variant: "destructive",
-                      accessibilityLabel: `Remove ${item.nickname}`,
-                      side: "right",
-                      onPress: () => confirmRemoveServer(item),
-                    },
-                  ]}
-                  onSwipeOpenChange={(isOpen) =>
-                    setOpenSwipeItemId((currentId) =>
-                      isOpen ? item.id : currentId === item.id ? null : currentId
-                    )
-                  }
-                />
-              )}
-            />
-
-            <NewServerSheet
-              key={serverBeingEdited?.id ?? "server-editor"}
-              open={Boolean(serverBeingEdited)}
-              onOpenChange={(open) => {
-                if (!open) setServerIdBeingEdited(null)
-              }}
-              server={serverBeingEdited}
-            />
-          </>
-        )
-      }
-
-      case "resources": {
-        const matchingResources = parsedData.params.filter(
-          (item) => stateMatches(resourceState(item)) && resourceMatchesSearch(item)
-        )
-
-        return (
-          <SectionList
-            className="flex-1"
-            contentContainerClassName="pb-2"
-            sections={resourceSections(matchingResources)}
-            keyExtractor={(item) => item.key}
-            renderSectionHeader={({ section }) => (
-              <View className="border-b border-border bg-background px-5 pb-3 pt-5">
-                <Text className="text-lg font-semibold">{section.title}</Text>
-                {section.connectionName && (
-                  <Text className="text-xs text-muted-foreground">
-                    Connected through {section.connectionName}
-                  </Text>
-                )}
-              </View>
-            )}
-            renderItem={({ item }) => {
-              if (item.kind === "project") {
-                return (
-                  <View className="bg-background px-5 pb-1 pt-4">
-                    <Text className="text-sm font-semibold uppercase tracking-wider text-muted-foreground">
-                      {item.title}
-                    </Text>
-                  </View>
-                )
-              }
-
-              const resource = item.resource
-              return (
-                <ListItem
-                  title={resource.name}
-                  description={[
-                    resource.environmentName,
-                    upperFirstLetter(resource.type),
-                    resource.isReachable ? upperFirstLetter(resource.status) : "Unreachable",
-                  ]
-                    .filter(Boolean)
-                    .join(" · ")}
-                  leading={<ItemIcon icon={Library} state={resourceState(resource)} />}
-                  onPress={() => openDetails("resources", resource.id)}
-                />
-              )
-            }}
-            ListEmptyComponent={<EmptyList searching={Boolean(normalizedSearch)} />}
-            alwaysBounceVertical={false}
-            showsVerticalScrollIndicator={false}
-          />
-        )
-      }
-
-      case "instances": {
-        const matchingInstances = parsedData.params
-          .filter(
-            (item) => stateMatches(item.isReachable ? "healthy" : "unhealthy") && instanceMatchesSearch(item)
-          )
-          .sort(byName)
-
-        if (matchingInstances.length === 0) return <EmptyList searching={Boolean(normalizedSearch)} />
-
-        return (
-          <DataList
-            data={matchingInstances}
-            keyExtractor={(item) => item.id}
-            renderItem={({ item }) => (
-              <ListItem
-                title={item.name}
-                description={item.description || (item.isReachable ? "Reachable" : "Unreachable")}
-                leading={<ItemIcon icon={Component} state={item.isReachable ? "healthy" : "unhealthy"} />}
-                onPress={() => openDetails("instances", item.id)}
-              />
-            )}
-          />
-        )
-      }
+    if (visibleCount === 0) {
+      const searching = Boolean(normalizedSearch) || filter !== "all"
+      return (
+        <NativeForm.Empty
+          icon={
+            searching ? "filter" : id === "servers" ? "server" : id === "instances" ? "instance" : "resource"
+          }
+          title={searching ? "No Matches" : `No ${upperFirstLetter(id)}`}
+          description={
+            searching
+              ? "Try another search or adjust the active filter."
+              : "Nothing is currently available in this list."
+          }
+        />
+      )
     }
+
+    if (id === "servers") {
+      return (
+        <NativeForm.Section footer={countFooter}>
+          {matchingServers.map((item) => (
+            <NativeForm.Row
+              key={item.id}
+              icon="server"
+              iconColor={statusColors[STATE_TONE[serverState(item)]]}
+              title={item.nickname}
+              subtitle={item.endpoint}
+              subtitleLines={1}
+              onPress={() => openDetails("servers", item.id)}
+              actions={[
+                { title: "Edit", icon: "edit", onPress: () => setServerIdBeingEdited(item.id) },
+                {
+                  title: "Remove",
+                  icon: "trash",
+                  role: "destructive",
+                  onPress: () => confirmRemoveServer(item),
+                },
+              ]}
+            />
+          ))}
+        </NativeForm.Section>
+      )
+    }
+
+    if (id === "instances") {
+      return (
+        <NativeForm.Section footer={countFooter}>
+          {matchingInstances.map((item) => (
+            <NativeForm.Row
+              key={item.id}
+              icon="instance"
+              iconColor={statusColors[STATE_TONE[instanceState(item)]]}
+              title={item.name}
+              subtitle={item.description || (item.isReachable ? "Reachable" : "Unreachable")}
+              subtitleLines={2}
+              onPress={() => openDetails("instances", item.id)}
+            />
+          ))}
+        </NativeForm.Section>
+      )
+    }
+
+    const sections = resourceSections(matchingResources)
+    return sections.map((section, index) => (
+      <NativeForm.Section
+        key={section.key}
+        title={section.title}
+        footer={index === sections.length - 1 ? countFooter : undefined}>
+        {section.resources.map((resource) => (
+          <NativeForm.Row
+            key={resource.id}
+            icon="resource"
+            iconColor={statusColors[STATE_TONE[resourceState(resource)]]}
+            title={resource.name}
+            subtitle={[
+              resource.environmentName,
+              upperFirstLetter(resource.type),
+              resource.isReachable ? upperFirstLetter(resource.status) : "Unreachable",
+            ]
+              .filter(Boolean)
+              .join(" · ")}
+            subtitleLines={1}
+            onPress={() => openDetails("resources", resource.id)}
+          />
+        ))}
+      </NativeForm.Section>
+    ))
   }
 
   // screen
@@ -551,9 +412,16 @@ export default function Infra() {
     <>
       <Stack.Screen
         options={options({
-          title: `${upperFirstLetter(id)}`,
+          title: upperFirstLetter(id),
           headerBackButtonDisplayMode: "minimal",
-          gestureEnabled: openSwipeItemId === null,
+          headerTransparent: Platform.OS === "ios",
+          headerSearchBarOptions: {
+            placeholder: `Search ${id}`,
+            autoCapitalize: "none",
+            hideWhenScrolling: false,
+            onChangeText: ({ nativeEvent }) => setSearchQuery(nativeEvent.text),
+            onCancelButtonPress: () => setSearchQuery(""),
+          },
           headerRight: () => (
             <InfraMoreMenu
               filter={filter}
@@ -566,41 +434,19 @@ export default function Infra() {
           ),
         })}
       />
-      <View className="flex-1 py-4">
-        <View className="px-4">
-          <View className="mb-2 flex-row items-center gap-2 rounded-xl border border-border bg-card px-3">
-            <Icon as={Search} size={18} className="text-muted-foreground" />
-            <TextInput
-              accessibilityLabel={`Search ${id}`}
-              className="flex-1 pb-3 pt-2 text-base text-foreground"
-              value={searchQuery}
-              onChangeText={setSearchQuery}
-              placeholder={`Search ${id}`}
-              autoCapitalize="none"
-              autoCorrect={false}
-              returnKeyType="search"
-            />
-            {searchQuery.length > 0 && (
-              <Pressable accessibilityLabel="Clear search" hitSlop={8} onPress={() => setSearchQuery("")}>
-                <Icon as={X} size={18} className="text-muted-foreground" />
-              </Pressable>
-            )}
-          </View>
-        </View>
-        {renderList()}
 
-        <View className="px-4">
-          <View className="border-t border-border pt-4">
-            <Text className="text-center text-xs text-muted-foreground">
-              {serverBeingRemoved
-                ? `Removing ${serverBeingRemoved}…`
-                : visibleCount === parsedData.params.length
-                  ? `Total: ${parsedData.params.length}`
-                  : `Showing ${visibleCount} of ${parsedData.params.length}`}
-            </Text>
-          </View>
-        </View>
-      </View>
+      <NativeForm onRefresh={refreshCoolifyData}>{renderList()}</NativeForm>
+
+      {id === "servers" ? (
+        <NewServerSheet
+          key={serverBeingEdited?.id ?? "server-editor"}
+          open={Boolean(serverBeingEdited)}
+          onOpenChange={(open) => {
+            if (!open) setServerIdBeingEdited(null)
+          }}
+          server={serverBeingEdited}
+        />
+      ) : null}
     </>
   )
 }
