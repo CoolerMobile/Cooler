@@ -1,12 +1,11 @@
-import { ActiveIndicator, STATUS_LABELS } from "@/components/custom/deployments/status"
+import { STATUS_LABELS } from "@/components/custom/deployments/status"
 import { NativeForm } from "@/components/native/form"
 import { useStatusColors } from "@/components/native/host"
 import { DEPLOYMENT_STATUS_PRESENTATION } from "@/components/native/status"
+import { NativeMessage } from "@/components/native/message"
+import { NativeSheetHeader } from "@/components/native/sheet-header"
 import { useNativeSurfaces } from "@/components/native/surfaces"
 import { BottomSheet } from "@/components/ui/bottom-sheet"
-import { Button } from "@/components/ui/button"
-import { Icon } from "@/components/ui/icon"
-import { Text } from "@/components/ui/text"
 import { deploymentDuration, deploymentProgress, shortCommit } from "@/lib/deployments/presentation"
 import {
   cancelDeployment,
@@ -22,9 +21,8 @@ import type { Deployment } from "@/lib/types/deployment"
 import { upperFirstLetter } from "@/lib/utils"
 import dayjs from "dayjs"
 import { Stack, useLocalSearchParams } from "expo-router"
-import { TerminalSquare } from "lucide-react-native"
 import { useEffect, useRef, useState } from "react"
-import { Alert, Platform, ScrollView, View } from "react-native"
+import { Alert, Platform, ScrollView, StyleSheet, Text, View } from "react-native"
 
 type DeploymentAction = "cancel" | "redeploy" | "rollback"
 
@@ -314,51 +312,32 @@ function DeploymentLogsSheet({
       onDismiss={onClose}
       enablePanDownToClose
       snapPoints={["85%"]}>
-      <View className="flex-1 gap-3 px-4 pb-5 pt-2">
-        <View className="flex-row items-center justify-between">
-          <View className="flex-row items-center gap-3">
-            <View className="h-9 w-9 items-center justify-center rounded-full bg-muted">
-              <Icon as={TerminalSquare} size={19} />
-            </View>
-            <View>
-              <Text className="text-lg font-bold">{active ? "Live logs" : "Build logs"}</Text>
-              <View className="flex-row items-center gap-2">
-                {active ? <ActiveIndicator size={12} /> : null}
-                <Text className="text-xs text-muted-foreground">
-                  {active
-                    ? "Streaming from Coolify"
-                    : `Saved ${dayjs(deployment.updatedAt).format("MMM D, HH:mm")}`}
-                </Text>
-              </View>
-            </View>
-          </View>
-          <Button variant="ghost" size="sm" accessibilityLabel="Close logs" onPress={onClose}>
-            <Text>Done</Text>
-          </Button>
-        </View>
+      <View style={{ flex: 1, gap: 12, paddingHorizontal: 16, paddingTop: 8, paddingBottom: 20 }}>
+        <NativeSheetHeader
+          title={active ? "Live Logs" : "Build Logs"}
+          subtitle={[
+            active ? "Streaming from Coolify" : `Saved ${dayjs(deployment.updatedAt).format("MMM D, HH:mm")}`,
+            deployment.resourceName,
+            `${lineCount} ${lineCount === 1 ? "line" : "lines"}`,
+          ].join(" · ")}
+          onDone={onClose}
+        />
 
-        <View className="flex-row items-center justify-between">
-          <Text numberOfLines={1} className="flex-1 text-xs text-muted-foreground">
-            {deployment.resourceName}
-          </Text>
-          <Text className="text-xs tabular-nums text-muted-foreground">
-            {lineCount} {lineCount === 1 ? "line" : "lines"}
-          </Text>
-        </View>
-
+        {/* log output stays react native, so it can follow the latest line and be selected */}
         {deployment.logs ? (
           <ScrollView
             ref={logScrollRef}
-            className="flex-1"
-            style={{ borderRadius: 26, backgroundColor: surfaces.card }}
-            contentContainerClassName="py-3"
+            style={{ flex: 1, borderRadius: 26, backgroundColor: surfaces.card }}
+            contentContainerStyle={{ paddingVertical: 12 }}
             showsVerticalScrollIndicator>
             {logLines.map((line, index) => (
-              <View key={`${index}-${line.slice(0, 16)}`} className="flex-row px-3 py-0.5">
-                <Text className="w-10 shrink-0 pr-3 text-right font-mono text-xs leading-5 text-muted-foreground">
+              <View
+                key={`${index}-${line.slice(0, 16)}`}
+                style={{ flexDirection: "row", paddingHorizontal: 12, paddingVertical: 2 }}>
+                <Text style={[styles.logLine, styles.lineNumber, { color: surfaces.secondaryText }]}>
                   {index + 1}
                 </Text>
-                <Text selectable className="min-w-0 flex-1 font-mono text-xs leading-5 text-foreground">
+                <Text selectable style={[styles.logLine, { flex: 1, minWidth: 0, color: surfaces.text }]}>
                   {line || " "}
                 </Text>
               </View>
@@ -366,19 +345,47 @@ function DeploymentLogsSheet({
           </ScrollView>
         ) : (
           <View
-            className="flex-1 items-center justify-center gap-2 p-6"
-            style={{ borderRadius: 26, backgroundColor: surfaces.card }}>
-            <Icon as={TerminalSquare} size={26} className="text-muted-foreground" />
-            <Text className="text-center text-sm text-muted-foreground">
-              {!deployment.logsAvailable
-                ? `${active ? "Live deployment logs" : "Build logs"} require a Coolify API token with Read Sensitive or Root permission.`
-                : active
-                  ? "Waiting for Coolify to publish logs…"
-                  : "No deployment logs were retained."}
-            </Text>
+            style={{
+              flex: 1,
+              justifyContent: "center",
+              padding: 24,
+              borderRadius: 26,
+              backgroundColor: surfaces.card,
+            }}>
+            <NativeMessage
+              icon="terminal"
+              title={
+                !deployment.logsAvailable
+                  ? "Logs Unavailable"
+                  : active
+                    ? "Waiting for Logs"
+                    : "No Logs Retained"
+              }
+              description={
+                !deployment.logsAvailable
+                  ? `${active ? "Live deployment logs" : "Build logs"} require a Coolify API token with Read Sensitive or Root permission.`
+                  : active
+                    ? "Waiting for Coolify to publish logs…"
+                    : "No deployment logs were retained."
+              }
+            />
           </View>
         )}
       </View>
     </BottomSheet>
   )
 }
+
+const styles = StyleSheet.create({
+  logLine: {
+    fontFamily: Platform.select({ ios: "Menlo", default: "monospace" }),
+    fontSize: 12,
+    lineHeight: 20,
+  },
+  lineNumber: {
+    width: 40,
+    flexShrink: 0,
+    paddingRight: 12,
+    textAlign: "right",
+  },
+})
