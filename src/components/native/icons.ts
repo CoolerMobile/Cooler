@@ -105,6 +105,20 @@ export const NativeIcons = {
   play: Icon.select({ ios: "play.fill", android: import("@expo/material-symbols/play_arrow.xml") }),
   stop: Icon.select({ ios: "stop.fill", android: import("@expo/material-symbols/stop.xml") }),
   locked: Icon.select({ ios: "lock.fill", android: import("@expo/material-symbols/lock.xml") }),
+  cloud: Icon.select({ ios: "cloud", android: import("@expo/material-symbols/cloud.xml") }),
+  account: Icon.select({
+    ios: "person.crop.circle",
+    android: import("@expo/material-symbols/account_circle.xml"),
+  }),
+  scan: Icon.select({
+    ios: "qrcode.viewfinder",
+    android: import("@expo/material-symbols/qr_code_scanner.xml"),
+  }),
+  unpair: Icon.select({ ios: "xmark.circle", android: import("@expo/material-symbols/link_off.xml") }),
+  signOut: Icon.select({
+    ios: "rectangle.portrait.and.arrow.right",
+    android: import("@expo/material-symbols/logout.xml"),
+  }),
   sort: Icon.select({ ios: "arrow.up.arrow.down", android: import("@expo/material-symbols/sort.xml") }),
   trash: Icon.select({ ios: "trash", android: import("@expo/material-symbols/delete_forever.xml") }),
   reset: Icon.select({

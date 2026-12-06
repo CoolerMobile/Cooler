@@ -2,6 +2,7 @@ import { useAppTheme } from "@/components/custom/theme"
 import { NativeHost } from "@/components/native/host"
 import { NativeIcons, type NativeIconName } from "@/components/native/icons"
 import type {
+  FormHostedProps,
   FormButtonProps,
   FormEmptyProps,
   FormLoadingProps,
@@ -16,7 +17,7 @@ import type {
   FormTimeProps,
   FormToggleProps,
 } from "@/components/native/form.types"
-import { TextInput } from "@expo/ui"
+import { RNHostView, TextInput } from "@expo/ui"
 import {
   Box,
   CircularProgressIndicator,
@@ -61,7 +62,7 @@ import {
   type ReactElement,
   type ReactNode,
 } from "react"
-import type { ImageSourcePropType } from "react-native"
+import { View, type ImageSourcePropType } from "react-native"
 
 export type * from "@/components/native/form.types"
 
@@ -544,6 +545,21 @@ function ButtonRow({ icon, title, onPress, role = "default", disabled }: FormBut
   )
 }
 
+/**
+ * react native content hosted in a form row
+ */
+function HostedRow({ children, height }: FormHostedProps) {
+  const colors = useMaterialColors()
+
+  return (
+    <Box modifiers={[fillMaxWidth(), background(colors.surfaceContainer), padding(16, 12, 16, 12)]}>
+      <RNHostView matchContents={{ vertical: true }}>
+        <View style={{ height, width: "100%", overflow: "hidden", borderRadius: 12 }}>{children}</View>
+      </RNHostView>
+    </Box>
+  )
+}
+
 export const NativeForm = Object.assign(Form, {
   Sheet,
   Section,
@@ -553,6 +569,7 @@ export const NativeForm = Object.assign(Form, {
   Time: TimeRow,
   TextField: TextFieldRow,
   Button: ButtonRow,
+  Hosted: HostedRow,
   Segmented,
   Progress: ProgressRow,
   Empty,

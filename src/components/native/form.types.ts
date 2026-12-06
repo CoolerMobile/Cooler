@@ -1,5 +1,5 @@
 import type { NativeIconName } from "@/components/native/icons"
-import type { ReactNode } from "react"
+import type { ReactElement, ReactNode } from "react"
 
 export type FormProps = {
   children?: ReactNode
@@ -132,4 +132,14 @@ export type FormButtonProps = {
   onPress: () => void
   role?: "default" | "destructive"
   disabled?: boolean
+}
+
+/**
+ * react native content hosted in a form row, for views with no native
+ * counterpart such as a camera preview
+ */
+export type FormHostedProps = {
+  children: ReactElement
+  /** row content height */
+  height: number
 }
