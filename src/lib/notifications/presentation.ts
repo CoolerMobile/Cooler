@@ -14,7 +14,7 @@ const SUCCESS_PATTERN = /\b(succe(ss|eded|ssfully)|deployed|recovered|healthy|li
 
 /** stand-ins shown while sensitive values are hidden */
 export const HIDDEN_TITLE = "Hidden Notification"
-export const HIDDEN_VALUE = "••••••••"
+export { HIDDEN_VALUE } from "@/lib/privacy"
 
 export const SEVERITY_LABELS: Record<BridgeEventSeverity, string> = {
   info: "Info",

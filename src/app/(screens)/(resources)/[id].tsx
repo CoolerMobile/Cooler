@@ -1,11 +1,6 @@
-import { PrivateValue } from "@/components/custom/private"
-import { Button } from "@/components/ui/button"
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
-import { Icon } from "@/components/ui/icon"
-import MenuView, { MenuAction } from "@/components/ui/menu"
-import { Separator } from "@/components/ui/separator"
-import { Text } from "@/components/ui/text"
-import { Icon as ExpoIcon } from "@expo/ui"
+import { NativeForm } from "@/components/native/form"
+import { useStatusColors } from "@/components/native/host"
+import type { NativeIconName } from "@/components/native/icons"
 import {
   canRequestCoolifyResourceAction,
   coolifyResourceActionErrorMessage,
@@ -16,29 +11,13 @@ import {
 } from "@/lib/hooks/data/coolify"
 import { useScreenOptions } from "@/lib/hooks/screen-options"
 import { useFlipPrivacy } from "@/lib/hooks/security/flip-privacy"
+import { HIDDEN_VALUE } from "@/lib/privacy"
 import { useDataStore } from "@/lib/stores/data"
 import type { Resource } from "@/lib/types/coolify"
 import { upperFirstLetter } from "@/lib/utils"
-import { GlassView, isGlassEffectAPIAvailable, isLiquidGlassAvailable } from "expo-glass-effect"
 import { router, Stack, useLocalSearchParams } from "expo-router"
-import {
-  CircleAlert,
-  CircleCheck,
-  CircleHelp,
-  Component,
-  Ellipsis,
-  Library,
-  Logs,
-  Server,
-} from "lucide-react-native"
-import {
-  ActivityIndicator,
-  Platform,
-  Pressable,
-  ScrollView,
-  View,
-} from "react-native"
 import { useEffect, useRef, useState } from "react"
+import { Platform } from "react-native"
 
 type DetailType = "servers" | "instances" | "resources"
 type DetailState = "healthy" | "unhealthy" | "unknown"
@@ -50,27 +29,78 @@ type ResourceActionFeedback = {
   message: string
 }
 
-const STATE_PRESENTATION = {
-  healthy: {
-    icon: CircleCheck,
-    iconClassName: "text-emerald-600 dark:text-emerald-400",
-    containerClassName: "bg-emerald-500/10",
-  },
-  unhealthy: {
-    icon: CircleAlert,
-    iconClassName: "text-red-600 dark:text-red-400",
-    containerClassName: "bg-red-500/10",
-  },
-  unknown: {
-    icon: CircleHelp,
-    iconClassName: "text-muted-foreground",
-    containerClassName: "bg-muted",
-  },
-} as const
+type DetailSummary = {
+  icon: NativeIconName
+  title: string
+  subtitle: string
+  state: DetailState
+  status: string
+  rows: [string, string][]
+}
+
+const STATE_TONE = {
+  healthy: "success",
+  unhealthy: "danger",
+  unknown: "neutral",
+} as const satisfies Record<DetailState, string>
+
+const FEEDBACK_PRESENTATION: Record<
+  ResourceActionFeedbackPhase,
+  { icon: NativeIconName; tone?: "success" | "danger" }
+> = {
+  requesting: { icon: "running" },
+  updating: { icon: "running" },
+  accepted: { icon: "healthy", tone: "success" },
+  complete: { icon: "healthy", tone: "success" },
+  error: { icon: "failed", tone: "danger" },
+}
+
+const ACTION_ICONS: Record<CoolifyResourceAction, NativeIconName> = {
+  start: "play",
+  restart: "refresh",
+  stop: "stop",
+}
+
+const ACTION_TITLES: Record<CoolifyResourceAction, string> = {
+  start: "Start",
+  restart: "Restart",
+  stop: "Stop",
+}
+
+const ACTION_PROGRESS_TITLES: Record<CoolifyResourceAction, string> = {
+  start: "Starting…",
+  restart: "Restarting…",
+  stop: "Stopping…",
+}
+
+const ACTION_PAST_TENSE: Record<CoolifyResourceAction, string> = {
+  start: "started",
+  restart: "restarted",
+  stop: "stopped",
+}
+
+/**
+ * open the logs screen for a resource
+ *
+ * @param resource resource to show logs for
+ */
+const openLogs = (resource: Resource) =>
+  router.push({
+    pathname: "/logs/[id]",
+    params: {
+      id: resource.id,
+      uuid: resource.uuid,
+      name: resource.name,
+      type: resource.type,
+      connectionId: resource.connectionId,
+      instanceId: resource.instanceId,
+    },
+  })
 
 export default function ResourceScreen() {
   const { options } = useScreenOptions()
   const { isHidden } = useFlipPrivacy()
+  const statusColors = useStatusColors()
   const { id, type } = useLocalSearchParams<{ id: string; type: DetailType }>()
   const servers = useDataStore((state) => state.servers)
   const instances = useDataStore((state) => state.instances)
@@ -82,17 +112,9 @@ export default function ResourceScreen() {
   const actionOperationId = useRef(0)
   const refreshController = useRef<AbortController | null>(null)
 
-  const item =
-    type === "servers"
-      ? servers.find((server) => server.id === id)
-      : type === "instances"
-        ? instances.find((instance) => instance.id === id)
-        : resources.find((resource) => resource.id === id)
-
-  const title = item ? ("nickname" in item ? item.nickname : item.name) : "Details"
-  const selectedResource = type === "resources" ? resources.find((resource) => resource.id === id) : undefined
-  const latestConnectionRefreshFailed =
-    type === "servers" && item && "nickname" in item && failedServerIds.includes(item.id)
+  const server = type === "servers" ? servers.find((item) => item.id === id) : undefined
+  const instance = type === "instances" ? instances.find((item) => item.id === id) : undefined
+  const selectedResource = type === "resources" ? resources.find((item) => item.id === id) : undefined
 
   useEffect(() => {
     actionOperationId.current += 1
@@ -174,378 +196,169 @@ export default function ResourceScreen() {
     }
   }
 
-  // actions menu icons
-  const menuIcons = {
-    start: ExpoIcon.select({
-      ios: "play.fill",
-      android: import("@expo/material-symbols/play_arrow.xml"),
-    }),
-    restart: ExpoIcon.select({
-      ios: "arrow.clockwise",
-      android: import("@expo/material-symbols/refresh.xml"),
-    }),
-    stop: ExpoIcon.select({
-      ios: "stop.fill",
-      android: import("@expo/material-symbols/stop.xml"),
-    }),
+  // summary for whichever kind of item this is
+  const summary: DetailSummary | null = server
+    ? (() => {
+        const refreshFailed = failedServerIds.includes(server.id)
+        return {
+          icon: "server",
+          title: server.nickname,
+          subtitle: "Coolify connection",
+          state: refreshFailed
+            ? "unhealthy"
+            : server.health === "ok"
+              ? "healthy"
+              : server.health === "unknown"
+                ? "unknown"
+                : "unhealthy",
+          status: refreshFailed
+            ? "Refresh Failed"
+            : server.health === "ok"
+              ? "Healthy"
+              : upperFirstLetter(server.health.replaceAll("_", " ")),
+          rows: [
+            ["Endpoint", server.endpoint],
+            ["Version", server.version || "Unknown"],
+            ["Connection ID", server.id],
+          ],
+        }
+      })()
+    : instance
+      ? {
+          icon: "instance",
+          title: instance.name,
+          subtitle: instance.description || "Deployment target",
+          state: instance.isReachable ? "healthy" : "unhealthy",
+          status: instance.isReachable ? "Reachable" : "Unreachable",
+          rows: [
+            ["UUID", instance.uuid],
+            ["Connection ID", instance.connectionId],
+            ["Instance ID", instance.id],
+          ],
+        }
+      : selectedResource
+        ? {
+            icon: "resource",
+            title: selectedResource.name,
+            subtitle: upperFirstLetter(selectedResource.type),
+            state: !selectedResource.isReachable
+              ? "unhealthy"
+              : selectedResource.status === "running"
+                ? "healthy"
+                : selectedResource.status === "unknown"
+                  ? "unknown"
+                  : "unhealthy",
+            status: selectedResource.isReachable ? upperFirstLetter(selectedResource.status) : "Unreachable",
+            rows: [
+              ["Reported Status", selectedResource.rawStatus],
+              ["Reachability", selectedResource.isReachable ? "Reachable" : "Unreachable"],
+              ["UUID", selectedResource.uuid],
+              ["Instance ID", selectedResource.instanceId],
+              ["Connection ID", selectedResource.connectionId],
+            ],
+          }
+        : null
+
+  const mask = (value: string) => (isHidden ? HIDDEN_VALUE : value)
+
+  const screen = (
+    <Stack.Screen
+      options={options({
+        title: isHidden || !summary ? "Details" : summary.title,
+        headerBackButtonDisplayMode: "minimal",
+        headerTransparent: Platform.OS === "ios",
+      })}
+    />
+  )
+
+  if (!summary) {
+    return (
+      <>
+        {screen}
+        <NativeForm>
+          <NativeForm.Empty
+            icon={type === "servers" ? "server" : type === "instances" ? "instance" : "resource"}
+            title="Item Not Found"
+            description="This item may have been removed during the latest refresh."
+          />
+        </NativeForm>
+      </>
+    )
   }
+
+  const tone = STATE_TONE[summary.state]
+  const feedback = actionFeedback ? FEEDBACK_PRESENTATION[actionFeedback.phase] : null
+  const canShowLogs = selectedResource
+    ? selectedResource.status === "running" || selectedResource.status === "unknown"
+    : false
+  const supportsActions = selectedResource ? supportsCoolifyResourceActions(selectedResource) : false
 
   // screen
   return (
     <>
-      <Stack.Screen
-        options={options({
-          title: isHidden ? "Details" : title,
-          headerBackButtonDisplayMode: "minimal",
-          headerRight:
-            selectedResource && supportsCoolifyResourceActions(selectedResource)
-              ? () => (
-                  <ActionMenu
-                    resource={selectedResource}
-                    pendingAction={pendingAction}
-                    onAction={(action) => void performResourceAction(action)}
-                    actions={[
-                      {
-                        id: "start",
-                        image: menuIcons.start,
-                        title: "Start",
-                      },
-                      {
-                        id: "restart",
-                        image: menuIcons.restart,
-                        title: "Restart",
-                      },
-                      {
-                        id: "stop",
-                        image: menuIcons.stop,
-                        title: "Stop",
-                        attributes: { destructive: true },
-                      },
-                    ]}
-                  />
-                )
-              : undefined,
-        })}
-      />
-
-      {!item ? (
-        <View className="flex-1 items-center justify-center gap-2 p-6">
-          <Text className="text-lg font-semibold">Item not found</Text>
-          <Text className="text-center text-muted-foreground">
-            This item may have been removed during the latest refresh.
-          </Text>
-        </View>
-      ) : (
-        <View className="flex-1 gap-4 p-4">
-          {type === "servers" && "nickname" in item ? (
-            <>
-              <DetailHeader
-                icon={Server}
-                title={item.nickname}
-                subtitle="Coolify connection"
-                state={
-                  latestConnectionRefreshFailed
-                    ? "unhealthy"
-                    : item.health === "ok"
-                      ? "healthy"
-                      : item.health === "unknown"
-                        ? "unknown"
-                        : "unhealthy"
-                }
-                status={
-                  latestConnectionRefreshFailed
-                    ? "Latest refresh failed"
-                    : item.health === "ok"
-                      ? "Healthy"
-                      : upperFirstLetter(item.health.replaceAll("_", " "))
-                }
-                hidden={isHidden}
-              />
-              <DetailCard
-                rows={[
-                  ["Endpoint", item.endpoint],
-                  ["Version", item.version || "Unknown"],
-                  ["Connection ID", item.id],
-                ]}
-                hidden={isHidden}
-              />
-            </>
-          ) : type === "instances" && "isReachable" in item && !("status" in item) ? (
-            <>
-              <DetailHeader
-                icon={Component}
-                title={item.name}
-                subtitle={item.description || "Deployment target"}
-                state={item.isReachable ? "healthy" : "unhealthy"}
-                status={item.isReachable ? "Reachable" : "Unreachable"}
-                hidden={isHidden}
-              />
-              <DetailCard
-                rows={[
-                  ["UUID", item.uuid],
-                  ["Connection ID", item.connectionId],
-                  ["Instance ID", item.id],
-                ]}
-                hidden={isHidden}
-              />
-            </>
-          ) : "status" in item ? (
-            <>
-              {actionFeedback && <ResourceActionStatus feedback={actionFeedback} />}
-              <DetailHeader
-                icon={Library}
-                title={item.name}
-                subtitle={upperFirstLetter(item.type)}
-                state={
-                  !item.isReachable
-                    ? "unhealthy"
-                    : item.status === "running"
-                      ? "healthy"
-                      : item.status === "unknown"
-                        ? "unknown"
-                        : "unhealthy"
-                }
-                status={item.isReachable ? upperFirstLetter(item.status) : "Unreachable"}
-                hidden={isHidden}
-              />
-              <DetailCard
-                rows={[
-                  ["Reported status", item.rawStatus],
-                  ["Reachability", item.isReachable ? "Reachable" : "Unreachable"],
-                  ["UUID", item.uuid],
-                  ["Instance ID", item.instanceId],
-                  ["Connection ID", item.connectionId],
-                ]}
-                hidden={isHidden}
-                resource={item}
-              />
-            </>
-          ) : null}
-        </View>
-      )}
-    </>
-  )
-}
-
-type ResourceMenuAction = MenuAction & { id: CoolifyResourceAction }
-
-const ACTION_TITLES: Record<CoolifyResourceAction, string> = {
-  start: "Start",
-  restart: "Restart",
-  stop: "Stop",
-}
-
-const ACTION_PROGRESS_TITLES: Record<CoolifyResourceAction, string> = {
-  start: "Starting…",
-  restart: "Restarting…",
-  stop: "Stopping…",
-}
-
-const ACTION_PAST_TENSE: Record<CoolifyResourceAction, string> = {
-  start: "started",
-  restart: "restarted",
-  stop: "stopped",
-}
-
-const ActionMenu = ({
-  resource,
-  actions,
-  pendingAction,
-  onAction,
-}: {
-  resource: Resource
-  actions: ResourceMenuAction[]
-  pendingAction: CoolifyResourceAction | null
-  onAction: (action: CoolifyResourceAction) => void
-}) => {
-  return (
-    <MenuView
-      onPressAction={({ nativeEvent }) => {
-        const action = nativeEvent.event
-        if (action === "start" || action === "restart" || action === "stop") {
-          onAction(action)
-        }
-      }}
-      actions={actions.map((action) => ({
-        ...action,
-        title: pendingAction === action.id ? ACTION_PROGRESS_TITLES[action.id] : action.title,
-        attributes: {
-          ...action.attributes,
-          disabled: pendingAction !== null || !canRequestCoolifyResourceAction(resource, action.id),
-        },
-      }))}>
-      <Button variant="ghost" accessibilityLabel="Resource actions">
-        <Icon as={Ellipsis} />
-      </Button>
-    </MenuView>
-  )
-}
-
-const ResourceActionStatus = ({ feedback }: { feedback: ResourceActionFeedback }) => {
-  const isWorking = feedback.phase === "requesting" || feedback.phase === "updating"
-  const isError = feedback.phase === "error"
-
-  return (
-    <Card>
-      <CardContent accessibilityLiveRegion="polite" className="flex-row items-center gap-3 py-3">
-        <View
-          className={`h-10 w-10 items-center justify-center rounded-full ${
-            isError ? "bg-red-500/10" : isWorking ? "bg-blue-500/10" : "bg-emerald-500/10"
-          }`}>
-          {isWorking ? (
-            <ActivityIndicator />
-          ) : (
-            <Icon
-              as={isError ? CircleAlert : CircleCheck}
-              size={20}
-              className={
-                isError ? "text-red-600 dark:text-red-400" : "text-emerald-600 dark:text-emerald-400"
-              }
+      {screen}
+      <NativeForm>
+        {/* action progress */}
+        {actionFeedback && feedback ? (
+          <NativeForm.Section>
+            <NativeForm.Row
+              icon={feedback.icon}
+              iconColor={feedback.tone ? statusColors[feedback.tone] : undefined}
+              title={actionFeedback.title}
+              subtitle={actionFeedback.message}
             />
-          )}
-        </View>
-        <View className="min-w-0 flex-1 gap-1">
-          <Text className="font-semibold">{feedback.title}</Text>
-          <Text className="text-sm text-muted-foreground">{feedback.message}</Text>
-        </View>
-      </CardContent>
-    </Card>
-  )
-}
+          </NativeForm.Section>
+        ) : null}
 
-const DetailHeader = ({
-  icon,
-  title,
-  subtitle,
-  state,
-  status,
-  hidden,
-}: {
-  icon: typeof Server
-  title: string
-  subtitle: string
-  state: DetailState
-  status: string
-  hidden: boolean
-}) => {
-  const presentation = STATE_PRESENTATION[state]
+        {/* summary */}
+        <NativeForm.Section>
+          <NativeForm.Row
+            icon={summary.icon}
+            iconColor={statusColors[tone]}
+            title={mask(summary.title)}
+            subtitle={mask(summary.subtitle)}
+            value={mask(summary.status)}
+            valueColor={isHidden ? undefined : statusColors[tone]}
+          />
+        </NativeForm.Section>
 
-  return (
-    <Card>
-      <CardContent className="flex-row items-center gap-4 py-1">
-        <View
-          className={`h-12 w-12 items-center justify-center rounded-full ${presentation.containerClassName}`}>
-          <Icon as={icon} size={24} className={presentation.iconClassName} />
-        </View>
-        <View className="flex-1 gap-1">
-          <PrivateValue hidden={hidden}>
-            <Text className="text-xl font-semibold">{title}</Text>
-          </PrivateValue>
-          <PrivateValue hidden={hidden}>
-            <Text className="text-muted-foreground">{subtitle}</Text>
-          </PrivateValue>
-        </View>
-        <PrivateValue hidden={hidden}>
-          <View accessible accessibilityLabel={status} className="p-2">
-            <Icon as={presentation.icon} size={24} className={presentation.iconClassName} />
-          </View>
-        </PrivateValue>
-      </CardContent>
-    </Card>
-  )
-}
+        {/* details */}
+        <NativeForm.Section
+          title="Details"
+          footer={isHidden ? "Values are hidden. Flip or shake your phone to show them." : undefined}>
+          {summary.rows.map(([label, value]) => (
+            <NativeForm.Row key={label} title={label} subtitle={mask(value)} />
+          ))}
+        </NativeForm.Section>
 
-const DetailCard = ({
-  rows,
-  hidden,
-  resource,
-}: {
-  rows: [string, string][]
-  hidden: boolean
-  resource?: Resource
-}) => {
-  return (
-    <View className="min-h-0 flex-1 gap-4">
-      {/* details */}
-      <ScrollView className="flex-1" alwaysBounceVertical={false} showsVerticalScrollIndicator={false}>
-        <Card>
-          <CardHeader className="py-2">
-            <CardTitle>Details</CardTitle>
-          </CardHeader>
-          <CardContent>
-            {rows.map(([label, value], index) => (
-              <View key={label}>
-                {index > 0 && <Separator />}
-                <View className="gap-1 py-3">
-                  <Text className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                    {label}
-                  </Text>
-                  <PrivateValue hidden={hidden}>
-                    <Text selectable>{value}</Text>
-                  </PrivateValue>
-                </View>
-              </View>
-            ))}
-          </CardContent>
-        </Card>
-      </ScrollView>
-
-      {/* logs */}
-      {resource && <ResourceLogsButton resource={resource} />}
-    </View>
-  )
-}
-
-const ResourceLogsButton = ({ resource }: { resource: Resource }) => {
-  const openLogs = () => {
-    router.push({
-      pathname: "/logs/[id]",
-      params: {
-        id: resource.id,
-        uuid: resource.uuid,
-        name: resource.name,
-        type: resource.type,
-        connectionId: resource.connectionId,
-        instanceId: resource.instanceId,
-      },
-    })
-  }
-
-  const supportsLiquidGlass = Platform.OS === "ios" && isGlassEffectAPIAvailable() && isLiquidGlassAvailable()
-
-  // running state
-  const isRunning = resource.status === "running" || resource.status === "unknown"
-
-  // button
-  return (
-    <View className="p-8">
-      {supportsLiquidGlass ? (
-        <GlassView
-          glassEffectStyle="regular"
-          isInteractive
-          style={{ width: "100%", height: 48, borderRadius: 24, opacity: isRunning ? 1 : 0.5 }}>
-          <Pressable
-            disabled={!isRunning}
-            accessibilityRole="button"
-            className="flex h-full w-full flex-row items-center justify-center gap-2 active:opacity-70"
-            onPress={openLogs}>
-            <Icon as={Logs} />
-            <Text className="text-sm font-semibold">Logs</Text>
-          </Pressable>
-        </GlassView>
-      ) : (
-        // themed pill matching the glass one, the core react native button
-        // renders as a grey material button on android
-        <Button
-          variant="outline"
-          disabled={!isRunning}
-          accessibilityRole="button"
-          className="h-12 w-full gap-2 rounded-full"
-          onPress={openLogs}>
-          <Icon as={Logs} />
-          <Text className="text-sm font-semibold">Logs</Text>
-        </Button>
-      )}
-    </View>
+        {/* actions */}
+        {selectedResource ? (
+          <NativeForm.Section
+            title="Actions"
+            footer={canShowLogs ? undefined : "Logs are available while the resource is running."}>
+            <NativeForm.Button
+              icon="logs"
+              title="View Logs"
+              disabled={!canShowLogs}
+              onPress={() => openLogs(selectedResource)}
+            />
+            {supportsActions
+              ? (["start", "restart", "stop"] as const).map((action) => (
+                  <NativeForm.Button
+                    key={action}
+                    icon={ACTION_ICONS[action]}
+                    title={pendingAction === action ? ACTION_PROGRESS_TITLES[action] : ACTION_TITLES[action]}
+                    role={action === "stop" ? "destructive" : "default"}
+                    disabled={
+                      pendingAction !== null || !canRequestCoolifyResourceAction(selectedResource, action)
+                    }
+                    onPress={() => void performResourceAction(action)}
+                  />
+                ))
+              : null}
+          </NativeForm.Section>
+        ) : null}
+      </NativeForm>
+    </>
   )
 }
