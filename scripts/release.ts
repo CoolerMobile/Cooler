@@ -575,7 +575,9 @@ const reviewWhatsNew = (end = "HEAD"): { wroteStoreConfig: boolean } => {
   let generated = false
 
   const reference = latestStableTag(end) ?? latestReleaseReference()
-  const range = reference ? `${reference}..${end}` : end
+  // a short commit reads better in the notes source and git takes it all the same
+  const shortEnd = /^[0-9a-f]{40}$/.test(end) ? end.slice(0, 7) : end
+  const range = reference ? `${reference}..${shortEnd}` : shortEnd
 
   // notes left over from the previous release are stale, only reuse edited ones;
   // the release commit carries what that release shipped
