@@ -36,6 +36,7 @@
     "expo-blur": "~57.0.3",
     "expo-build-properties": "~57.0.24",
     "expo-camera": "~57.0.6",
+    "expo-clipboard": "~57.0.2",
     "expo-constants": "~57.0.25",
     "expo-crypto": "~57.0.4",
     "expo-dev-client": "~57.0.22",
