@@ -1,10 +1,7 @@
 import { NewServerSheet } from "@/components/custom/new-server"
 import { NativeForm } from "@/components/native/form"
 import { useStatusColors } from "@/components/native/host"
-import { NativeIcons } from "@/components/native/icons"
-import { Button } from "@/components/ui/button"
-import { Icon } from "@/components/ui/icon"
-import { MenuView } from "@/components/ui/menu"
+import { toolbarIcon } from "@/components/native/icons"
 import { refreshCoolifyData } from "@/lib/hooks/data/coolify"
 import { useScreenOptions } from "@/lib/hooks/screen-options"
 import { ServerData } from "@/lib/hooks/servers/connection"
@@ -14,7 +11,6 @@ import { deleteNotificationsForServer } from "@/lib/storage/notifications"
 import { Instance, Resource } from "@/lib/types/coolify"
 import { upperFirstLetter } from "@/lib/utils"
 import { router, Stack, useLocalSearchParams } from "expo-router"
-import { Ellipsis } from "lucide-react-native"
 import { useEffect, useRef, useState } from "react"
 import { Alert, AppState, Platform } from "react-native"
 
@@ -30,13 +26,23 @@ type ResourceSection = {
   resources: Resource[]
 }
 
+const FILTER_OPTIONS: { value: ItemFilter; label: string }[] = [
+  { value: "all", label: "All" },
+  { value: "healthy", label: "Healthy" },
+  { value: "unhealthy", label: "Needs Attention" },
+  { value: "unknown", label: "Unknown" },
+]
+
 const STATE_TONE = {
   healthy: "success",
   unhealthy: "danger",
   unknown: "neutral",
 } as const satisfies Record<ItemState, string>
 
-const InfraMoreMenu = ({
+/**
+ * native header menu for refreshing, filtering and ordering the list
+ */
+const InfraToolbar = ({
   filter,
   order,
   isRefreshing,
@@ -51,49 +57,31 @@ const InfraMoreMenu = ({
   onOrderChange: (order: ItemOrder) => void
   onRefresh: () => void
 }) => (
-  <MenuView
-    onPressAction={({ nativeEvent }) => {
-      const action = nativeEvent.event
-      if (["all", "healthy", "unhealthy", "unknown"].includes(action)) {
-        onFilterChange(action as ItemFilter)
-      } else if (action === "ascending" || action === "descending") {
-        onOrderChange(action)
-      } else if (action === "refresh") {
-        onRefresh()
-      }
-    }}
-    actions={[
-      {
-        id: "refresh",
-        title: isRefreshing ? "Refreshing…" : "Refresh",
-        image: NativeIcons.refresh,
-        attributes: { disabled: isRefreshing },
-      },
-      {
-        id: "filter",
-        title: "Filter",
-        image: NativeIcons.filter,
-        subactions: [
-          { id: "all", title: "All", state: filter === "all" ? "on" : "off" },
-          { id: "healthy", title: "Healthy", state: filter === "healthy" ? "on" : "off" },
-          { id: "unhealthy", title: "Needs Attention", state: filter === "unhealthy" ? "on" : "off" },
-          { id: "unknown", title: "Unknown", state: filter === "unknown" ? "on" : "off" },
-        ],
-      },
-      {
-        id: "ordering",
-        title: "Ordering",
-        image: NativeIcons.sort,
-        subactions: [
-          { id: "ascending", title: "Name: A–Z", state: order === "ascending" ? "on" : "off" },
-          { id: "descending", title: "Name: Z–A", state: order === "descending" ? "on" : "off" },
-        ],
-      },
-    ]}>
-    <Button variant="ghost" accessibilityLabel="More list options">
-      <Icon as={Ellipsis} />
-    </Button>
-  </MenuView>
+  <Stack.Toolbar placement="right">
+    <Stack.Toolbar.Menu icon={toolbarIcon("more")} accessibilityLabel="More list options">
+      <Stack.Toolbar.MenuAction icon={toolbarIcon("refresh")} disabled={isRefreshing} onPress={onRefresh}>
+        {isRefreshing ? "Refreshing…" : "Refresh"}
+      </Stack.Toolbar.MenuAction>
+      <Stack.Toolbar.Menu title="Filter" icon={toolbarIcon("filter")}>
+        {FILTER_OPTIONS.map((option) => (
+          <Stack.Toolbar.MenuAction
+            key={option.value}
+            isOn={filter === option.value}
+            onPress={() => onFilterChange(option.value)}>
+            {option.label}
+          </Stack.Toolbar.MenuAction>
+        ))}
+      </Stack.Toolbar.Menu>
+      <Stack.Toolbar.Menu title="Ordering" icon={toolbarIcon("sort")}>
+        <Stack.Toolbar.MenuAction isOn={order === "ascending"} onPress={() => onOrderChange("ascending")}>
+          Name: A–Z
+        </Stack.Toolbar.MenuAction>
+        <Stack.Toolbar.MenuAction isOn={order === "descending"} onPress={() => onOrderChange("descending")}>
+          Name: Z–A
+        </Stack.Toolbar.MenuAction>
+      </Stack.Toolbar.Menu>
+    </Stack.Toolbar.Menu>
+  </Stack.Toolbar>
 )
 
 export default function Infra() {
@@ -422,17 +410,15 @@ export default function Infra() {
             onChangeText: ({ nativeEvent }) => setSearchQuery(nativeEvent.text),
             onCancelButtonPress: () => setSearchQuery(""),
           },
-          headerRight: () => (
-            <InfraMoreMenu
-              filter={filter}
-              order={order}
-              isRefreshing={isRefreshing}
-              onFilterChange={setFilter}
-              onOrderChange={setOrder}
-              onRefresh={() => void refresh()}
-            />
-          ),
         })}
+      />
+      <InfraToolbar
+        filter={filter}
+        order={order}
+        isRefreshing={isRefreshing}
+        onFilterChange={setFilter}
+        onOrderChange={setOrder}
+        onRefresh={() => void refresh()}
       />
 
       <NativeForm onRefresh={refreshCoolifyData}>{renderList()}</NativeForm>
