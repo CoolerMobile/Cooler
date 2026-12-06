@@ -24,7 +24,7 @@
         "title": "Cooler for Coolify",
         "subtitle": "Coolify, in your pocket.",
         "privacyPolicyUrl": "https://getcooler.app/legal/privacy",
-        "releaseNotes": "• The Logs button on resource details now matches the rest of the app, and shows clearly when a resource is not running.\n• Bug fixes and stability improvements."
+        "releaseNotes": "• A refreshed look across the app, with cleaner screens, menus and filters that feel right at home on your phone\n• Notifications now have their own list, and you can open any alert to see the full details\n• You can copy resource and deployment details again, plus more info throughout the app\n• Stopping a resource or removing a server now asks you to confirm first\n• Signing in with a code is more reliable, and the app asks for fewer permissions"
       }
     },
     "categories": [
