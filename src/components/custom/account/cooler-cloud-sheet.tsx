@@ -336,8 +336,10 @@ export const CoolerCloudSheet = ({ open, onOpenChange }: CoolerCloudSheetProps) 
               autoCorrect={false}
               returnKeyType="go"
               onChangeText={setCodeValue}
-              onSubmit={() => {
-                if (canSubmitCode) void runSignIn(() => completeSignInWithCode(codeValue))
+              onSubmit={(text) => {
+                // use the submitted text, the latest edit may not have reached state yet
+                setCodeValue(text)
+                if (text.trim().length > 0) void runSignIn(() => completeSignInWithCode(text))
               }}
             />
             <NativeForm.Button
