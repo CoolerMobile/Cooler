@@ -770,7 +770,7 @@ const releaseCommit = run("git", ["rev-parse", "HEAD"], true).trim()
 
 const tag = nightly ? `nightly-v${version}` : `v${version}`
 
-const title = nightly ? `Cooler nightly v${version}` : `Cooler v${version}`
+const title = nightly ? `Cooler (Nightly) v${version}` : `Cooler v${version}`
 
 writeFileSync(releaseNotesPath, `${releaseNotes}\nBuilt from commit \`${releaseCommit}\`.\n`)
 

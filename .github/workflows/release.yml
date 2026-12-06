@@ -221,7 +221,7 @@ jobs:
 
           if [[ "$channel" == "nightly" ]]; then
             tag="nightly-v${version}"
-            name="Cooler nightly v${version}"
+            name="Cooler (Nightly) v${version}"
             prerelease="true"
           else
             tag="v${version}"
