@@ -135,6 +135,8 @@ export const NativeIcons = {
   cancel: Icon.select({ ios: "stop.circle", android: import("@expo/material-symbols/block.xml") }),
   send: Icon.select({ ios: "paperplane", android: import("@expo/material-symbols/send.xml") }),
   key: Icon.select({ ios: "key", android: import("@expo/material-symbols/key.xml") }),
+  device: Icon.select({ ios: "iphone", android: import("@expo/material-symbols/mobile.xml") }),
+  bug: Icon.select({ ios: "ladybug", android: import("@expo/material-symbols/bug_report.xml") }),
   github: Icon.select({
     ios: "chevron.left.forwardslash.chevron.right",
     android: import("@expo/material-symbols/code.xml"),
