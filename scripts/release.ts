@@ -822,4 +822,30 @@ if (submit && androidBundle) {
 
   // the shared submit step, the same one the eas workflow runs
   run("bun", ["scripts/submit-android.ts", androidBundle.output])
+
+  // supply needs a release on the internal track for the listing, which the
+  // upload above just created
+  if (pushPlayListing) {
+    console.log("Pushing the Google Play listing (metadata/android)...")
+    run("bun", ["scripts/play.ts", "listing"])
+  } else {
+    console.log(
+      "The Google Play listing was not pushed. Push it on demand with " +
+        "`bun release --android --push-metadata`, or directly with `bun scripts/play.ts listing`."
+    )
+  }
+}
+
+// store review, once every upload and listing push is done; android first, since
+// ios waits for apple's processing
+if (review) {
+  if (androidBundle) {
+    console.log(`Promoting Cooler v${version} from Google Play internal testing to production...`)
+    run("bun", ["scripts/play.ts", "promote", "--to", "production"])
+  }
+
+  if (iosArtifact) {
+    console.log(`Sending Cooler v${version} to TestFlight testers and App Store review...`)
+    run("bun", ["scripts/review-ios.ts", iosArtifact.output])
+  }
 }
