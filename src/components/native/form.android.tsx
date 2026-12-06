@@ -54,6 +54,7 @@ import {
 import { BACKGROUND } from "@/lib/theme"
 import {
   Children,
+  cloneElement,
   Fragment,
   isValidElement,
   useEffect,
@@ -192,18 +193,23 @@ function Sheet({ children, open, onDismiss }: FormSheetProps) {
 /**
  * section rows, with fragments unwrapped so each row is clipped on its own
  *
+ * rows inside a fragment are rekeyed under the fragment key so rows from
+ * different fragments never share a key
+ *
  * @param children section children
+ * @param prefix enclosing fragment keys
  *
  * @returns {ReactElement[]} rows
  */
-const flattenRows = (children: ReactNode): ReactElement[] =>
-  Children.toArray(children).flatMap((child) =>
-    !isValidElement(child)
-      ? []
-      : child.type === Fragment
-        ? flattenRows((child.props as { children?: ReactNode }).children)
-        : [child]
-  )
+const flattenRows = (children: ReactNode, prefix = ""): ReactElement[] =>
+  Children.toArray(children).flatMap((child) => {
+    if (!isValidElement(child)) return []
+    const key = `${prefix}${child.key ?? ""}`
+
+    return child.type === Fragment
+      ? flattenRows((child.props as { children?: ReactNode }).children, `${key}/`)
+      : [prefix ? cloneElement(child, { key }) : child]
+  })
 
 /**
  * form section, rows are clipped into a connected group
