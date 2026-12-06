@@ -50,6 +50,12 @@ export const CoolerCloudSheet = ({ open, onOpenChange }: CoolerCloudSheetProps) 
   const [permission, requestPermission] = useCameraPermissions()
 
   const [busy, setBusy] = useState(false)
+  // mirrors busy so confirmed actions check ownership when they run, not when they rendered
+  const busyRef = useRef(false)
+  const updateBusy = (value: boolean) => {
+    busyRef.current = value
+    setBusy(value)
+  }
   const [codeValue, setCodeValue] = useState("")
   const [fieldKey, setFieldKey] = useState(0)
   const canSubmitCode = !busy && codeValue.trim().length > 0
@@ -68,41 +74,44 @@ export const CoolerCloudSheet = ({ open, onOpenChange }: CoolerCloudSheetProps) 
 
   const runSignIn = async (action: () => Promise<unknown>) => {
     try {
-      setBusy(true)
+      updateBusy(true)
       await action()
       close()
     } catch (error) {
       Alert.alert("Sign in failed", errorMessage(error, "Could not sign in to CoolerCloud."))
     } finally {
-      setBusy(false)
+      updateBusy(false)
     }
   }
 
   const runPairing = async (scanned: string) => {
     try {
-      setBusy(true)
+      updateBusy(true)
       const link = await completePairingFromLink(scanned)
       close()
       Alert.alert("Bridge paired", `${link.name} is linked, and this device will receive its notifications.`)
     } catch (error) {
       Alert.alert("Pairing failed", errorMessage(error, "Could not pair the bridge."))
     } finally {
-      setBusy(false)
+      updateBusy(false)
     }
   }
 
   const runUnpair = async (link: BridgeLink) => {
+    // pairing or sign out may have started while the confirmation was open
+    if (busyRef.current) return
     try {
-      setBusy(true)
+      updateBusy(true)
       await unpairBridge(link)
     } catch (error) {
       Alert.alert("Unpair failed", errorMessage(error, "Could not unpair the bridge."))
     } finally {
-      setBusy(false)
+      updateBusy(false)
     }
   }
 
   const confirmUnpair = (link: BridgeLink) => {
+    if (busyRef.current) return
     Alert.alert(
       "Unpair bridge",
       `${link.name} will stop sending notifications to this device and leave your account.`,
@@ -162,26 +171,26 @@ export const CoolerCloudSheet = ({ open, onOpenChange }: CoolerCloudSheetProps) 
 
   const handleSignOut = async () => {
     try {
-      setBusy(true)
+      updateBusy(true)
       await signOut()
       close()
     } catch (error) {
       Alert.alert("Sign out failed", errorMessage(error, "Could not sign out of CoolerCloud."))
     } finally {
-      setBusy(false)
+      updateBusy(false)
     }
   }
 
   const runDeleteAccount = async () => {
     try {
-      setBusy(true)
+      updateBusy(true)
       await deleteAccount()
       close()
       Alert.alert("Account deleted", "Your CoolerCloud account and its bridges have been deleted.")
     } catch (error) {
       Alert.alert("Delete failed", errorMessage(error, "Could not delete your CoolerCloud account."))
     } finally {
-      setBusy(false)
+      updateBusy(false)
     }
   }
 
