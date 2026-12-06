@@ -1,10 +1,15 @@
 import {
+  compareByDisplayTime,
   eventTypeLabel,
+  findRelatedDeployment,
+  findRelatedResource,
   notificationDate,
   notificationPayload,
   notificationSeverity,
 } from "@/lib/notifications/presentation"
 import type { StoredNotification } from "@/lib/storage/notifications"
+import type { Resource } from "@/lib/types/coolify"
+import type { Deployment } from "@/lib/types/deployment"
 import { describe, expect, test } from "bun:test"
 
 const notification = (overrides: Partial<StoredNotification> = {}): StoredNotification => ({
@@ -82,5 +87,59 @@ describe("notificationPayload", () => {
       { key: "name", value: "api" },
       { key: "meta", value: '{"a":1}' },
     ])
+  })
+})
+
+describe("compareByDisplayTime", () => {
+  const early = notification({ id: 2, savedAt: "2026-12-01T08:00:00.000Z" })
+  const late = notification({
+    id: 1,
+    savedAt: "2026-12-01T07:00:00.000Z",
+    deliveredAt: "2026-12-01T09:00:00.000Z",
+  })
+  const tie = notification({ id: 3, savedAt: "2026-12-01T08:00:00.000Z" })
+  const undated = notification({ id: 4, savedAt: "nope" })
+
+  test("orders by the displayed time rather than the id", () => {
+    const ids = (order: "ascending" | "descending") =>
+      [early, late, tie, undated].sort(compareByDisplayTime(order)).map(({ id }) => id)
+
+    expect(ids("descending")).toEqual([1, 3, 2, 4])
+    expect(ids("ascending")).toEqual([2, 3, 1, 4])
+  })
+})
+
+describe("findRelatedDeployment", () => {
+  const deployment = (id: string, connectionId: string) =>
+    ({ id: `${connectionId}:${id}`, uuid: id, connectionId }) as Deployment
+  const deployments = [deployment("u1", "a"), deployment("u1", "b"), deployment("u2", "a")]
+
+  test("matches a scoped id exclusively", () => {
+    expect(findRelatedDeployment({ deploymentId: "b:u1", deploymentUuid: "u1" }, deployments)?.id).toBe(
+      "b:u1"
+    )
+    expect(findRelatedDeployment({ deploymentId: "c:u1", deploymentUuid: "u1" }, deployments)).toBeUndefined()
+  })
+
+  test("only falls back to a uuid that identifies one deployment", () => {
+    expect(findRelatedDeployment({ deploymentUuid: "u2" }, deployments)?.id).toBe("a:u2")
+    expect(findRelatedDeployment({ deploymentUuid: "u1" }, deployments)).toBeUndefined()
+    expect(findRelatedDeployment({ deploymentUuid: "u1", connectionId: "b" }, deployments)?.id).toBe("b:u1")
+  })
+})
+
+describe("findRelatedResource", () => {
+  const resource = (uuid: string, connectionId: string) =>
+    ({ id: `${connectionId}:${uuid}`, uuid, connectionId }) as Resource
+  const resources = [resource("r1", "a"), resource("r1", "b"), resource("r2", "a")]
+
+  test("scopes the uuid to the notification's connection", () => {
+    expect(findRelatedResource({ resourceUuid: "r1", connectionId: "b" }, resources)?.id).toBe("b:r1")
+  })
+
+  test("omits ambiguous or unknown resources", () => {
+    expect(findRelatedResource({ resourceUuid: "r1" }, resources)).toBeUndefined()
+    expect(findRelatedResource({ resourceUuid: "r3" }, resources)).toBeUndefined()
+    expect(findRelatedResource({ resourceUuid: "r2" }, resources)?.id).toBe("a:r2")
   })
 })

@@ -1,5 +1,7 @@
 import type { BridgeEventSeverity } from "@/lib/cooler-cloud/bridge"
 import type { StoredNotification } from "@/lib/storage/notifications"
+import type { Resource } from "@/lib/types/coolify"
+import type { Deployment } from "@/lib/types/deployment"
 
 const SEVERITIES: BridgeEventSeverity[] = ["info", "success", "warning", "error"]
 
@@ -9,6 +11,10 @@ const INTERNAL_KEYS = new Set(["__coolerNotificationId", "presented"])
 const ERROR_PATTERN = /\b(fail(ed|ure)?|error|unreachable|crash(ed)?|down)\b/i
 const WARNING_PATTERN = /\b(warn(ing)?|exited|stopped|restart(ed|s)?|unhealthy|cancell?ed|high|limit)\b/i
 const SUCCESS_PATTERN = /\b(succe(ss|eded|ssfully)|deployed|recovered|healthy|live|finished|completed)\b/i
+
+/** stand-ins shown while sensitive values are hidden */
+export const HIDDEN_TITLE = "Hidden Notification"
+export const HIDDEN_VALUE = "••••••••"
 
 export const SEVERITY_LABELS: Record<BridgeEventSeverity, string> = {
   info: "Info",
@@ -69,6 +75,29 @@ export const notificationDate = (notification: StoredNotification) => {
 }
 
 /**
+ * order notifications by the time each row shows, with the id as a tie-breaker
+ *
+ * undated entries always sit at the end
+ *
+ * @param order newest or oldest first
+ *
+ * @returns {(a: StoredNotification, b: StoredNotification) => number} comparator
+ */
+export const compareByDisplayTime =
+  (order: "ascending" | "descending") => (a: StoredNotification, b: StoredNotification) => {
+    const aTime = notificationDate(a)?.getTime()
+    const bTime = notificationDate(b)?.getTime()
+
+    if (aTime === undefined || bTime === undefined) {
+      if (aTime !== bTime) return aTime === undefined ? 1 : -1
+    } else if (aTime !== bTime) {
+      return order === "ascending" ? aTime - bTime : bTime - aTime
+    }
+
+    return order === "ascending" ? a.id - b.id : b.id - a.id
+  }
+
+/**
  * readable event type, such as "Deployment Failed" for "coolify.deployment_failed"
  *
  * @param type raw event type
@@ -97,3 +126,53 @@ export const notificationPayload = (notification: StoredNotification) =>
       key,
       value: typeof value === "string" ? value : (JSON.stringify(value) ?? String(value)),
     }))
+
+const text = (value: unknown) => (typeof value === "string" && value.length > 0 ? value : undefined)
+
+/**
+ * deployment a notification refers to
+ *
+ * a scoped deployment id is matched exclusively, a bare uuid only links
+ * when it identifies a single deployment on the notification's connection
+ *
+ * @param data notification data
+ * @param deployments known deployments
+ *
+ * @returns {Deployment | undefined} deployment, undefined when it cannot be established
+ */
+export const findRelatedDeployment = (data: Record<string, unknown>, deployments: Deployment[]) => {
+  const deploymentId = text(data.deploymentId)
+  if (deploymentId) return deployments.find((deployment) => deployment.id === deploymentId)
+
+  const deploymentUuid = text(data.deploymentUuid)
+  if (!deploymentUuid) return undefined
+
+  const connectionId = text(data.connectionId)
+  const matches = deployments.filter(
+    (deployment) =>
+      deployment.uuid === deploymentUuid && (!connectionId || deployment.connectionId === connectionId)
+  )
+  return matches.length === 1 ? matches[0] : undefined
+}
+
+/**
+ * resource a notification refers to
+ *
+ * only links when the uuid identifies a single resource on the
+ * notification's connection
+ *
+ * @param data notification data
+ * @param resources known resources
+ *
+ * @returns {Resource | undefined} resource, undefined when it cannot be established
+ */
+export const findRelatedResource = (data: Record<string, unknown>, resources: Resource[]) => {
+  const resourceUuid = text(data.resourceUuid)
+  if (!resourceUuid) return undefined
+
+  const connectionId = text(data.connectionId)
+  const matches = resources.filter(
+    (resource) => resource.uuid === resourceUuid && (!connectionId || resource.connectionId === connectionId)
+  )
+  return matches.length === 1 ? matches[0] : undefined
+}

@@ -87,8 +87,9 @@ export const channelForEvent = (type: string): NotificationChannelId => {
  * @returns notification data
  */
 export const bridgeEventData = (event: BridgeEvent): Record<string, unknown> => ({
-  ...(event.resourceId ? { resourceUuid: event.resourceId } : {}),
   ...event.metadata,
+  // the event's own fields win over metadata, which cannot redirect them
+  ...(event.resourceId ? { resourceUuid: event.resourceId } : {}),
   ...(event.resourceName ? { resourceName: event.resourceName } : {}),
   ...(event.resourceType ? { resourceType: event.resourceType } : {}),
   eventType: event.type,

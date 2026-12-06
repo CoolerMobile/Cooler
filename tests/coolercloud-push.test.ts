@@ -84,6 +84,12 @@ describe("presentBridgeEvent", () => {
     })
   })
 
+  test("keeps the event's own fields over its metadata", () => {
+    const { data } = presentBridgeEvent(event({ metadata: { resourceUuid: "other", severity: "info" } }))
+    expect(data.resourceUuid).toBe("db-1")
+    expect(data.severity).toBe("error")
+  })
+
   test("does not repeat a name the message already contains", () => {
     const content = presentBridgeEvent(event({ message: "Database backup for postgres works again." }))
     expect(content.body).toBe("Database backup for postgres works again.")

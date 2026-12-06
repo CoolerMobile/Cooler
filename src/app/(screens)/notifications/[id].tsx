@@ -6,6 +6,10 @@ import { useScreenOptions } from "@/lib/hooks/screen-options"
 import {
   DELIVERY_LABELS,
   eventTypeLabel,
+  findRelatedDeployment,
+  findRelatedResource,
+  HIDDEN_TITLE,
+  HIDDEN_VALUE,
   notificationDate,
   notificationPayload,
   notificationSeverity,
@@ -19,8 +23,6 @@ import dayjs from "dayjs"
 import { router, Stack, useLocalSearchParams } from "expo-router"
 import { useEffect, useState } from "react"
 import { Platform } from "react-native"
-
-const HIDDEN_VALUE = "••••••••"
 
 const SOURCE_DESCRIPTIONS: Record<StoredNotification["source"], string> = {
   local: "Created by Cooler on this device",
@@ -62,21 +64,8 @@ export default function NotificationScreen() {
 
   // related deployment and resource, when they are still known locally
   const data = notification?.data ?? {}
-  const deployment = useDeploymentStore((state) =>
-    state.deployments.find(
-      (item) =>
-        (text(data.deploymentId) && item.id === data.deploymentId) ||
-        (text(data.deploymentUuid) && item.uuid === data.deploymentUuid)
-    )
-  )
-  const resource = useDataStore((state) =>
-    state.resources.find(
-      (item) =>
-        text(data.resourceUuid) &&
-        item.uuid === data.resourceUuid &&
-        (!text(data.connectionId) || item.connectionId === data.connectionId)
-    )
-  )
+  const deployment = useDeploymentStore((state) => findRelatedDeployment(data, state.deployments))
+  const resource = useDataStore((state) => findRelatedResource(data, state.resources))
 
   const screen = (
     <Stack.Screen
@@ -131,8 +120,8 @@ export default function NotificationScreen() {
           <NativeForm.Row
             icon={presentation.icon}
             iconColor={severityColor}
-            title={notification.title ?? "Untitled Notification"}
-            subtitle={notification.body}
+            title={isHidden ? HIDDEN_TITLE : (notification.title ?? "Untitled Notification")}
+            subtitle={isHidden ? HIDDEN_VALUE : notification.body}
           />
         </NativeForm.Section>
 

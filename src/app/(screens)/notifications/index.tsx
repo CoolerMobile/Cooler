@@ -6,7 +6,15 @@ import { Button } from "@/components/ui/button"
 import { Icon } from "@/components/ui/icon"
 import { MenuView } from "@/components/ui/menu"
 import { useScreenOptions } from "@/lib/hooks/screen-options"
-import { notificationDate, notificationSeverity, SOURCE_LABELS } from "@/lib/notifications/presentation"
+import { useFlipPrivacy } from "@/lib/hooks/security/flip-privacy"
+import {
+  HIDDEN_TITLE,
+  HIDDEN_VALUE,
+  compareByDisplayTime,
+  notificationDate,
+  notificationSeverity,
+  SOURCE_LABELS,
+} from "@/lib/notifications/presentation"
 import {
   deleteAllNotifications,
   getNotifications,
@@ -45,7 +53,9 @@ const groupByDay = (notifications: StoredNotification[]) => {
         : day.isSame(now.subtract(1, "day"), "day")
           ? "Yesterday"
           : day.format("MMMM D, YYYY")
-    groups.set(label, [...(groups.get(label) ?? []), notification])
+    const group = groups.get(label)
+    if (group) group.push(notification)
+    else groups.set(label, [notification])
   }
 
   return [...groups.entries()].map(([label, grouped]) => ({ label, notifications: grouped }))
@@ -55,6 +65,7 @@ export default function NotificationsScreen() {
   // screen options
   const { options } = useScreenOptions()
   const statusColors = useStatusColors()
+  const { isHidden } = useFlipPrivacy()
 
   // notifications
   const [notifications, setNotifications] = useState<StoredNotification[] | null>(null)
@@ -74,7 +85,7 @@ export default function NotificationsScreen() {
 
   const visibleNotifications = (notifications ?? [])
     .filter((notification) => source === "all" || notification.source === source)
-    .sort((a, b) => (order === "ascending" ? a.id - b.id : b.id - a.id))
+    .sort(compareByDisplayTime(order))
   const groups = groupByDay(visibleNotifications)
 
   const confirmDeleteAll = () => {
@@ -136,8 +147,8 @@ export default function NotificationsScreen() {
                     key={notification.id}
                     icon={severity.icon}
                     iconColor={severity.tone ? statusColors[severity.tone] : undefined}
-                    title={notification.title ?? "Untitled Notification"}
-                    subtitle={notification.body}
+                    title={isHidden ? HIDDEN_TITLE : (notification.title ?? "Untitled Notification")}
+                    subtitle={isHidden ? HIDDEN_VALUE : notification.body}
                     subtitleLines={2}
                     value={date ? dayjs(date).format("HH:mm") : undefined}
                     trailingIcon={notification.source === "local" ? "sourceLocal" : "sourceRemote"}

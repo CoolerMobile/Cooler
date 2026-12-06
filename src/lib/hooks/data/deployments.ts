@@ -395,6 +395,7 @@ export const refreshDeploymentsAndNotify = async (): Promise<number> => {
           data: {
             deploymentId: deployment.id,
             deploymentUuid: deployment.uuid,
+            connectionId: deployment.connectionId,
             resourceName: deployment.resourceName,
             ...(deployment.resourceUuid ? { resourceUuid: deployment.resourceUuid } : {}),
             eventType: `deployment_${deployment.status}`,
