@@ -1,12 +1,12 @@
+import { useAppTheme } from "@/components/custom/theme"
+import { ACCENT } from "@/lib/theme"
 import { NativeTabs } from "expo-router/unstable-native-tabs"
-import { useColorScheme } from "nativewind"
 
 export default function TabsLayout() {
-  const { colorScheme } = useColorScheme()
-  const accentColor = colorScheme === "dark" ? "#e91e63" : "#008080"
+  const { colorScheme } = useAppTheme()
 
   return (
-    <NativeTabs iconColor={accentColor}>
+    <NativeTabs iconColor={ACCENT[colorScheme]}>
       <NativeTabs.Trigger name="(deployments)">
         <NativeTabs.Trigger.Label>Deployments</NativeTabs.Trigger.Label>
         <NativeTabs.Trigger.Icon sf="cube.box.fill" md="package" />

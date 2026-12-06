@@ -27,20 +27,13 @@
   },
   "dependencies": {
     "@expo/material-symbols": "^0.1.1",
-    "@expo/timeago.js": "^1.0.0",
     "@expo/ui": "~57.0.26",
-    "@icons-pack/react-simple-icons": "^13.16.0",
     "@react-native-async-storage/async-storage": "2.2.0",
     "@react-native-community/datetimepicker": "9.1.0",
-    "@rn-primitives/checkbox": "^1.5.2",
-    "@rn-primitives/dialog": "^1.5.2",
     "@rn-primitives/label": "^1.5.2",
-    "@rn-primitives/select": "^1.5.2",
     "@rn-primitives/separator": "^1.5.2",
     "@rn-primitives/slot": "^1.5.2",
-    "@rn-primitives/switch": "^1.5.2",
     "@sentry/react-native": "~7.11.0",
-    "@shopify/flash-list": "2.0.2",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "dayjs": "^1.11.23",
@@ -58,15 +51,12 @@
     "expo-image": "~57.0.5",
     "expo-linking": "~57.0.14",
     "expo-local-authentication": "~57.0.3",
-    "expo-modern-table": "^0.1.2",
     "expo-notifications": "~57.0.26",
     "expo-router": "~57.0.32",
     "expo-screen-capture": "~57.0.4",
-    "expo-screen-orientation": "~57.0.3",
     "expo-secure-store": "~57.0.4",
     "expo-sensors": "~57.0.3",
     "expo-splash-screen": "~57.0.12",
-    "expo-status-bar": "~57.0.1",
     "expo-symbols": "~57.0.3",
     "expo-system-ui": "~57.0.4",
     "expo-task-manager": "~57.0.24",
@@ -75,7 +65,6 @@
     "nativewind": "^4.2.7",
     "normalize-url": "^9.0.1",
     "ofetch": "^1.5.1",
-    "radix-ui": "^1.8.2",
     "react": "19.2.3",
     "react-dom": "19.2.3",
     "react-native": "0.86.3",
@@ -85,7 +74,6 @@
     "react-native-safe-area-context": "~5.7.0",
     "react-native-screens": "4.27.0",
     "react-native-svg": "15.15.4",
-    "react-native-swipeable-actions": "^0.1.12",
     "react-native-web": "~0.21.4",
     "react-native-worklets": "0.10.1",
     "simple-icons": "^16.39.0",
@@ -100,7 +88,6 @@
     "babel-preset-expo": "^57.0.17",
     "jose": "^6.3.0",
     "prettier": "^3.10.2",
-    "prettier-plugin-astro": "^0.14.1",
     "prettier-plugin-tailwindcss": "^0.8.1",
     "qrcode": "^1.5.4",
     "tailwindcss": "^3.4.19",
@@ -121,9 +108,5 @@
         "enabled": false
       }
     }
-  },
-  "patchedDependencies": {
-    "expo-modern-table@0.1.2": "patches/expo-modern-table@0.1.2.patch",
-    "react-native-swipeable-actions@0.1.12": "patches/react-native-swipeable-actions@0.1.12.patch"
   }
 }

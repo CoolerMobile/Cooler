@@ -36,6 +36,7 @@ export default function OverviewLayout() {
         name="index"
         options={{
           title: "Cooler",
+          headerTransparent: isAppleDevice(),
           headerLeft: () => (isAppleDevice() ? <MainNotifications /> : undefined),
           headerRight: () => <OverviewHeaderRight />,
         }}

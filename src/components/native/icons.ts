@@ -1,0 +1,111 @@
+import { Icon } from "@expo/ui"
+
+/**
+ * native icons, as sf symbols on ios and material symbols on android
+ *
+ * android assets are dynamic imports so metro only bundles the side it needs
+ */
+export const NativeIcons = {
+  // settings
+  demo: Icon.select({ ios: "flask", android: import("@expo/material-symbols/science.xml") }),
+  theme: Icon.select({
+    ios: "circle.lefthalf.filled",
+    android: import("@expo/material-symbols/contrast.xml"),
+  }),
+  alerts: Icon.select({ ios: "bell", android: import("@expo/material-symbols/notifications.xml") }),
+  quietHours: Icon.select({
+    ios: "bell.slash",
+    android: import("@expo/material-symbols/notifications_off.xml"),
+  }),
+  appLock: Icon.select({ ios: "faceid", android: import("@expo/material-symbols/fingerprint.xml") }),
+  protectedActions: Icon.select({ ios: "lock", android: import("@expo/material-symbols/lock.xml") }),
+  hideSensitive: Icon.select({
+    ios: "eye.slash",
+    android: import("@expo/material-symbols/visibility_off.xml"),
+  }),
+  libraries: Icon.select({ ios: "book", android: import("@expo/material-symbols/menu_book.xml") }),
+  deployments: Icon.select({
+    ios: "shippingbox",
+    android: import("@expo/material-symbols/rocket_launch.xml"),
+  }),
+  backups: Icon.select({
+    ios: "externaldrive.badge.timemachine",
+    android: import("@expo/material-symbols/backup.xml"),
+  }),
+  scheduledTasks: Icon.select({
+    ios: "calendar.badge.clock",
+    android: import("@expo/material-symbols/event_repeat.xml"),
+  }),
+  start: Icon.select({ ios: "moon", android: import("@expo/material-symbols/bedtime.xml") }),
+  end: Icon.select({ ios: "sun.max", android: import("@expo/material-symbols/light_mode.xml") }),
+
+  // infrastructure
+  server: Icon.select({ ios: "server.rack", android: import("@expo/material-symbols/dns.xml") }),
+  instance: Icon.select({ ios: "square.stack.3d.up", android: import("@expo/material-symbols/hub.xml") }),
+  resource: Icon.select({ ios: "books.vertical", android: import("@expo/material-symbols/stacks.xml") }),
+  data: Icon.select({ ios: "cylinder.split.1x2", android: import("@expo/material-symbols/database.xml") }),
+
+  // status
+  healthy: Icon.select({
+    ios: "checkmark.circle.fill",
+    android: import("@expo/material-symbols/check_circle.xml"),
+  }),
+  degraded: Icon.select({
+    ios: "exclamationmark.triangle.fill",
+    android: import("@expo/material-symbols/warning.xml"),
+  }),
+  unhealthy: Icon.select({ ios: "xmark.octagon.fill", android: import("@expo/material-symbols/error.xml") }),
+  unknown: Icon.select({ ios: "questionmark.circle", android: import("@expo/material-symbols/help.xml") }),
+  failed: Icon.select({ ios: "xmark.circle.fill", android: import("@expo/material-symbols/cancel.xml") }),
+  queued: Icon.select({ ios: "clock", android: import("@expo/material-symbols/schedule.xml") }),
+  running: Icon.select({
+    ios: "arrow.triangle.2.circlepath",
+    android: import("@expo/material-symbols/sync.xml"),
+  }),
+
+  info: Icon.select({ ios: "info.circle.fill", android: import("@expo/material-symbols/info.xml") }),
+
+  // notifications
+  sourceLocal: Icon.select({ ios: "iphone", android: import("@expo/material-symbols/mobile.xml") }),
+  sourceRemote: Icon.select({
+    ios: "antenna.radiowaves.left.and.right",
+    android: import("@expo/material-symbols/cell_tower.xml"),
+  }),
+  delivery: Icon.select({ ios: "bell.badge", android: import("@expo/material-symbols/notifications.xml") }),
+  event: Icon.select({ ios: "tag", android: import("@expo/material-symbols/label.xml") }),
+  payload: Icon.select({ ios: "curlybraces", android: import("@expo/material-symbols/data_object.xml") }),
+
+  // actions
+  add: Icon.select({ ios: "plus", android: import("@expo/material-symbols/add.xml") }),
+  dismiss: Icon.select({ ios: "xmark", android: import("@expo/material-symbols/close.xml") }),
+  restore: Icon.select({
+    ios: "arrow.uturn.backward",
+    android: import("@expo/material-symbols/refresh.xml"),
+  }),
+  filter: Icon.select({
+    ios: "line.3.horizontal.decrease.circle",
+    android: import("@expo/material-symbols/filter_list.xml"),
+  }),
+  sort: Icon.select({ ios: "arrow.up.arrow.down", android: import("@expo/material-symbols/sort.xml") }),
+  trash: Icon.select({ ios: "trash", android: import("@expo/material-symbols/delete_forever.xml") }),
+  reset: Icon.select({
+    ios: "arrow.counterclockwise",
+    android: import("@expo/material-symbols/refresh.xml"),
+  }),
+  project: Icon.select({ ios: "folder", android: import("@expo/material-symbols/layers.xml") }),
+  notify: Icon.select({ ios: "bell", android: import("@expo/material-symbols/notifications.xml") }),
+  notifyOn: Icon.select({
+    ios: "bell.fill",
+    android: import("@expo/material-symbols/notifications_active.xml"),
+  }),
+  logs: Icon.select({ ios: "text.alignleft", android: import("@expo/material-symbols/list_alt.xml") }),
+  cancel: Icon.select({ ios: "stop.circle", android: import("@expo/material-symbols/block.xml") }),
+  send: Icon.select({ ios: "paperplane", android: import("@expo/material-symbols/send.xml") }),
+  key: Icon.select({ ios: "key", android: import("@expo/material-symbols/key.xml") }),
+  github: Icon.select({
+    ios: "chevron.left.forwardslash.chevron.right",
+    android: import("@expo/material-symbols/code.xml"),
+  }),
+} as const
+
+export type NativeIconName = keyof typeof NativeIcons

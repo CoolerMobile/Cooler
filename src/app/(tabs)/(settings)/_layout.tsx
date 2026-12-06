@@ -34,6 +34,7 @@ export default function SettingsLayout() {
         name="settings"
         options={{
           title: "Cooler",
+          headerTransparent: Platform.OS === "ios",
           headerLeft: () => <CloudAccount />,
           headerRight: () => (
             <View className="flex-row items-center">

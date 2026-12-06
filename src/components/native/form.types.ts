@@ -1,0 +1,120 @@
+import type { NativeIconName } from "@/components/native/icons"
+import type { ReactNode } from "react"
+
+export type FormProps = {
+  children?: ReactNode
+  /** pull to refresh handler, the returned promise drives the indicator */
+  onRefresh?: () => Promise<void>
+}
+
+/**
+ * native sheet holding a form, presented by swiftui or compose so the form
+ * never sits inside react native content
+ */
+export type FormSheetProps = {
+  children?: ReactNode
+  open: boolean
+  onDismiss: () => void
+  /** sheet height as a fraction of the screen, ios only, android sizes to content */
+  fraction?: number
+}
+
+export type FormSectionProps = {
+  children?: ReactNode
+  title?: string
+  footer?: string
+}
+
+type RowBase = {
+  icon?: NativeIconName
+  /** overrides the accent tint of the icon */
+  iconColor?: string
+  title: string
+  subtitle?: string
+  disabled?: boolean
+}
+
+/**
+ * secondary row action, a swipe action on ios and a trailing icon button on android
+ */
+export type FormRowAction = {
+  title: string
+  icon: NativeIconName
+  role?: "default" | "destructive"
+  onPress: () => void
+}
+
+export type FormRowProps = RowBase & {
+  actions?: FormRowAction[]
+  /** secondary trailing text, such as a count */
+  value?: string | number
+  /** colors the trailing value */
+  valueColor?: string
+  /** small secondary icon after the value */
+  trailingIcon?: NativeIconName
+  onPress?: () => void
+  /** disclosure indicator, ios only, defaults to true when pressable */
+  chevron?: boolean
+  /** max lines for the subtitle */
+  subtitleLines?: number
+}
+
+export type FormToggleProps = RowBase & {
+  value: boolean
+  onValueChange: (value: boolean) => void
+}
+
+export type FormPickerOption<T extends string> = { label: string; value: T }
+
+export type FormPickerProps<T extends string> = RowBase & {
+  value: T
+  options: FormPickerOption<T>[]
+  onValueChange: (value: T) => void
+}
+
+export type FormTimeProps = RowBase & {
+  value: Date
+  onValueChange: (value: Date) => void
+}
+
+/**
+ * segmented control, placed directly in the form rather than in a section
+ */
+export type FormSegmentedProps<T extends string> = {
+  value: T
+  options: FormPickerOption<T>[]
+  onValueChange: (value: T) => void
+}
+
+export type FormProgressProps = {
+  title: string
+  subtitle?: string
+  /** progress from 0 to 1 */
+  value: number
+  /** trailing text, such as a percentage */
+  label?: string
+}
+
+/**
+ * empty state, placed directly in the form rather than in a section
+ */
+export type FormEmptyProps = {
+  icon: NativeIconName
+  title: string
+  description?: string
+}
+
+/**
+ * loading state, placed directly in the form rather than in a section
+ */
+export type FormLoadingProps = {
+  title: string
+}
+
+export type FormButtonProps = {
+  icon?: NativeIconName
+  title: string
+  onPress: () => void
+  role?: "default" | "destructive"
+  disabled?: boolean
+}
