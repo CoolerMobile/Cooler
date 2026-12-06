@@ -1,4 +1,6 @@
 import { Icon } from "@expo/ui"
+import type { ImageSourcePropType } from "react-native"
+import type { SFSymbol } from "sf-symbols-typescript"
 
 /**
  * native icons, as sf symbols on ios and material symbols on android
@@ -144,3 +146,12 @@ export const NativeIcons = {
 } as const
 
 export type NativeIconName = keyof typeof NativeIcons
+
+/**
+ * icon for native header toolbar items
+ *
+ * @param name icon name
+ *
+ * @returns {SFSymbol | ImageSourcePropType} sf symbol on ios, image source on android
+ */
+export const toolbarIcon = (name: NativeIconName) => NativeIcons[name] as SFSymbol | ImageSourcePropType
