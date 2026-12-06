@@ -108,6 +108,10 @@ export const NativeIcons = {
   stop: Icon.select({ ios: "stop.fill", android: import("@expo/material-symbols/stop.xml") }),
   locked: Icon.select({ ios: "lock.fill", android: import("@expo/material-symbols/lock.xml") }),
   cloud: Icon.select({ ios: "cloud", android: import("@expo/material-symbols/cloud.xml") }),
+  cloudLinked: Icon.select({
+    ios: "checkmark.icloud",
+    android: import("@expo/material-symbols/cloud_done.xml"),
+  }),
   account: Icon.select({
     ios: "person.crop.circle",
     android: import("@expo/material-symbols/account_circle.xml"),
