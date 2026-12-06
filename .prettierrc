@@ -6,6 +6,5 @@
   "bracketSameLine": true,
   "trailingComma": "es5",
   "printWidth": 110,
-  "plugins": ["prettier-plugin-tailwindcss"],
-  "tailwindFunctions": ["cn", "cva"]
+  "plugins": ["prettier-plugin-tailwindcss"]
 }

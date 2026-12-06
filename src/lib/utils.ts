@@ -1,11 +1,5 @@
-import { clsx, type ClassValue } from "clsx"
 import { Platform } from "react-native"
-import { twMerge } from "tailwind-merge"
 import normalize from "normalize-url"
-
-export function cn(...inputs: ClassValue[]) {
-  return twMerge(clsx(inputs))
-}
 
 /**
  * returns error message or string representation of error
