@@ -82,3 +82,23 @@ export const deploymentDuration = (deployment: Deployment, now = Date.now()): st
   )
 
 export const shortCommit = (commit: string | null): string => commit?.slice(0, 7) || "No commit"
+
+/**
+ * current stage and rough progress of an active deployment
+ *
+ * @param deployment active deployment
+ *
+ * @returns {{ stage: string, value: number }} stage name and progress from 0 to 1
+ */
+export const deploymentProgress = (deployment: Deployment) => {
+  const stages = deploymentStages(deployment)
+  const stageIndex = Math.max(
+    0,
+    stages.findIndex((stage) => stage.status === "current")
+  )
+
+  return {
+    stage: stages[stageIndex]?.name ?? "Starting",
+    value: deployment.status === "queued" ? 0.08 : (stageIndex + 0.5) / stages.length,
+  }
+}
