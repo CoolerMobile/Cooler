@@ -111,6 +111,21 @@ export type FormLoadingProps = {
   title: string
 }
 
+/**
+ * inline text field row, uncontrolled so typing stays native
+ */
+export type FormTextFieldProps = {
+  placeholder?: string
+  defaultValue?: string
+  onChangeText: (text: string) => void
+  onSubmit?: (text: string) => void
+  autoCapitalize?: "none" | "sentences" | "words" | "characters"
+  autoCorrect?: boolean
+  secure?: boolean
+  keyboardType?: "default" | "url" | "email-address"
+  returnKeyType?: "done" | "next" | "go"
+}
+
 export type FormButtonProps = {
   icon?: NativeIconName
   title: string

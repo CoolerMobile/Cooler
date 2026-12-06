@@ -11,9 +11,11 @@ import type {
   FormSectionProps,
   FormSegmentedProps,
   FormSheetProps,
+  FormTextFieldProps,
   FormTimeProps,
   FormToggleProps,
 } from "@/components/native/form.types"
+import { TextInput } from "@expo/ui"
 import {
   BottomSheet,
   Button,
@@ -334,6 +336,13 @@ function Loading({ title }: FormLoadingProps) {
 }
 
 /**
+ * inline text field row
+ */
+function TextFieldRow({ secure, onSubmit, ...props }: FormTextFieldProps) {
+  return <TextInput {...props} secureTextEntry={secure} onSubmitEditing={onSubmit} />
+}
+
+/**
  * tinted action row
  */
 function ButtonRow({ icon, title, onPress, role = "default", disabled }: FormButtonProps) {
@@ -355,6 +364,7 @@ export const NativeForm = Object.assign(Form, {
   Toggle: ToggleRow,
   Picker: PickerRow,
   Time: TimeRow,
+  TextField: TextFieldRow,
   Button: ButtonRow,
   Segmented,
   Progress: ProgressRow,

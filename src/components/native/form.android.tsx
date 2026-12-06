@@ -12,9 +12,11 @@ import type {
   FormSectionProps,
   FormSegmentedProps,
   FormSheetProps,
+  FormTextFieldProps,
   FormTimeProps,
   FormToggleProps,
 } from "@/components/native/form.types"
+import { TextInput } from "@expo/ui"
 import {
   Box,
   CircularProgressIndicator,
@@ -501,6 +503,29 @@ function Loading({ title }: FormLoadingProps) {
 }
 
 /**
+ * inline text field row
+ */
+function TextFieldRow({ secure, onSubmit, ...props }: FormTextFieldProps) {
+  const colors = useMaterialColors()
+
+  return (
+    <ListItem colors={{ containerColor: colors.surfaceContainer }} modifiers={[fillMaxWidth()]}>
+      <ListItem.HeadlineContent>
+        <TextInput
+          {...props}
+          secureTextEntry={secure}
+          onSubmitEditing={onSubmit}
+          textStyle={{ color: colors.onSurface, fontSize: 16 }}
+          placeholderTextColor={colors.onSurfaceVariant}
+          cursorColor={colors.primary}
+          modifiers={[fillMaxWidth()]}
+        />
+      </ListItem.HeadlineContent>
+    </ListItem>
+  )
+}
+
+/**
  * tinted action row
  */
 function ButtonRow({ icon, title, onPress, role = "default", disabled }: FormButtonProps) {
@@ -526,6 +551,7 @@ export const NativeForm = Object.assign(Form, {
   Toggle: ToggleRow,
   Picker: PickerRow,
   Time: TimeRow,
+  TextField: TextFieldRow,
   Button: ButtonRow,
   Segmented,
   Progress: ProgressRow,
