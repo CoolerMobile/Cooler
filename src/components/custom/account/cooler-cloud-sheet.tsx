@@ -313,9 +313,10 @@ export const CoolerCloudSheet = ({ open, onOpenChange }: CoolerCloudSheetProps) 
           </NativeForm.Section>
 
           <NativeForm.Section title="Sign In Code" footer="Paste the code shown by CoolerCloud.">
-            {/* remounted on every presentation so a stale code never carries over */}
+            {/* remounted on every presentation so a stale code never carries over, seeded with the stored code so it survives the scanner */}
             <NativeForm.TextField
               key={fieldKey}
+              defaultValue={codeValue}
               placeholder="Sign in code"
               autoCapitalize="none"
               autoCorrect={false}
