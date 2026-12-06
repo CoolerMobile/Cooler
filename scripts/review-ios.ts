@@ -177,3 +177,9 @@ console.log(`Submitting App Store version ${version} for review...`)
 run(["asc", "review", "submit", "--app", appId!, "--version", version, "--build-number", buildNumber, "--wait", "--confirm", "--output", "table"])
 
 console.log(`Cooler ${version} (${buildNumber}) is in TestFlight and submitted for App Store review.`)
+
+// store.config.json sets manual releases, so an approved version waits for us
+console.log(
+  "Once Apple approves it, release it in App Store Connect, or with " +
+    `\`asc versions release --version-id "$(asc versions list --app ${appId} --version ${version} --output json | jq -r '.data[0].id')" --confirm\`.`
+)
