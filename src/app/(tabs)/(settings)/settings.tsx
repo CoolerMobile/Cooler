@@ -1,10 +1,16 @@
+import { CoolerCloudSheet } from "@/components/custom/account/cooler-cloud-sheet"
+import { confirmTestException, DebugNotificationSheet } from "@/components/custom/settings/debug"
+import { SourceCodeSheet } from "@/components/custom/settings/source-code"
 import { useAppTheme } from "@/components/custom/theme"
 import { NativeForm, type FormPickerOption } from "@/components/native/form"
+import { toolbarIcon } from "@/components/native/icons"
 import { useDemoMode } from "@/lib/hooks/demo/mode"
 import { useBiometrics } from "@/lib/hooks/security/biometrics"
+import { useAccountStore } from "@/lib/stores/account"
 import { useSettingsStore } from "@/lib/stores/settings"
 import type { ColorSchemePreference } from "@/lib/theme"
 import type { SettingKey } from "@/lib/types/settings"
+import { Stack } from "expo-router"
 import { useEffect, useState } from "react"
 import { ReactNativeLegal } from "react-native-legal"
 
@@ -12,6 +18,8 @@ type AlertSettingKey = Extract<
   SettingKey,
   "deploymentAlerts" | "backupAlerts" | "scheduledTaskAlerts" | "serverAlerts"
 >
+
+const IS_DEV = process.env.NODE_ENV === "development"
 
 const THEME_OPTIONS: FormPickerOption<ColorSchemePreference>[] = [
   { value: "system", label: "System" },
@@ -80,6 +88,12 @@ export default function SettingsScreen() {
   const [alertOpen, setAlertOpen] = useState(false)
   const [quietOpen, setQuietOpen] = useState(false)
 
+  // header sheets
+  const signedIn = useAccountStore((state) => state.session !== null)
+  const [cloudOpen, setCloudOpen] = useState(false)
+  const [sourceOpen, setSourceOpen] = useState(false)
+  const [debugOpen, setDebugOpen] = useState(false)
+
   // quiet hours
   const currentQuietFrom = getSetting("quietFrom")
   const currentQuietTo = getSetting("quietTo")
@@ -92,6 +106,34 @@ export default function SettingsScreen() {
   // ui
   return (
     <>
+      <Stack.Toolbar placement="left">
+        <Stack.Toolbar.Button
+          icon={toolbarIcon(signedIn ? "cloudLinked" : "cloud")}
+          accessibilityLabel="CoolerCloud account"
+          onPress={() => setCloudOpen(true)}
+        />
+      </Stack.Toolbar>
+      <Stack.Toolbar placement="right">
+        {/* toolbar items are read directly, so dev only items hide rather than sit in a fragment */}
+        <Stack.Toolbar.Button
+          icon={toolbarIcon("notify")}
+          accessibilityLabel="Trigger debug notification"
+          hidden={!IS_DEV}
+          onPress={() => setDebugOpen(true)}
+        />
+        <Stack.Toolbar.Button
+          icon={toolbarIcon("bug")}
+          accessibilityLabel="Trigger test exception"
+          hidden={!IS_DEV}
+          onPress={confirmTestException}
+        />
+        <Stack.Toolbar.Button
+          icon={toolbarIcon("github")}
+          accessibilityLabel="Source code"
+          onPress={() => setSourceOpen(true)}
+        />
+      </Stack.Toolbar>
+
       <NativeForm>
         {/* demo */}
         {isDemo && (
@@ -251,6 +293,10 @@ export default function SettingsScreen() {
           />
         </NativeForm.Section>
       </NativeForm.Sheet>
+
+      <CoolerCloudSheet open={cloudOpen} onOpenChange={setCloudOpen} />
+      <SourceCodeSheet open={sourceOpen} onOpenChange={setSourceOpen} />
+      {IS_DEV ? <DebugNotificationSheet open={debugOpen} onOpenChange={setDebugOpen} /> : null}
     </>
   )
 }

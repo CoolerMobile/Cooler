@@ -5,10 +5,7 @@ import {
   type ColorSchemePreference,
 } from "@/lib/theme";
 import { ThemeProvider } from "expo-router";
-import { Monitor, Moon, Sun } from "lucide-react-native";
 import { useColorScheme } from "nativewind";
-import { Button } from "@/components/ui/button";
-import { Icon } from "@/components/ui/icon";
 import { useColorScheme as useSystemColorScheme } from "react-native";
 import {
   createContext,
@@ -133,27 +130,3 @@ export function useAppTheme() {
 
   return theme;
 }
-
-export const ThemeToggle = () => {
-  const { colorScheme, colorSchemePreference, toggleColorScheme } =
-    useAppTheme();
-
-  const icon =
-    colorSchemePreference === "system"
-      ? Monitor
-      : colorScheme === "dark"
-        ? Moon
-        : Sun;
-
-  return (
-    <Button
-      variant="ghost"
-      accessibilityLabel={`Current theme: ${colorSchemePreference}`}
-      onPress={() => {
-        void toggleColorScheme().catch(() => undefined);
-      }}
-    >
-      <Icon as={icon} />
-    </Button>
-  );
-};

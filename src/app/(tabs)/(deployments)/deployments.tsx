@@ -1,26 +1,18 @@
 import { STATUS_LABELS } from "@/components/custom/deployments/status"
 import { NativeForm, type FormPickerOption } from "@/components/native/form"
 import { useStatusColors } from "@/components/native/host"
-import { NativeIcons, type NativeIconName } from "@/components/native/icons"
-import { Button } from "@/components/ui/button"
-import { Icon } from "@/components/ui/icon"
-import { MenuView, type MenuAction } from "@/components/ui/menu"
-import { deploymentDuration, deploymentStages, shortCommit } from "@/lib/deployments/presentation"
+import { toolbarIcon, type NativeIconName } from "@/components/native/icons"
+import { DEPLOYMENT_STATUS_PRESENTATION } from "@/components/native/status"
+import { deploymentDuration, deploymentProgress, shortCommit } from "@/lib/deployments/presentation"
 import { cancelDeployment, deploymentErrorMessage, refreshDeployments } from "@/lib/hooks/data/deployments"
 import { useNotifications } from "@/lib/hooks/notifications"
 import { useDataStore } from "@/lib/stores/data"
 import { useDeploymentStore } from "@/lib/stores/deployments"
 import { registerDeploymentBackgroundTask } from "@/lib/tasks/deployment-monitor"
-import type {
-  Deployment,
-  DeploymentFilters,
-  DeploymentStatus,
-  DeploymentStatusFilter,
-} from "@/lib/types/deployment"
+import type { Deployment, DeploymentFilters, DeploymentStatusFilter } from "@/lib/types/deployment"
 import dayjs from "dayjs"
 import relativeTime from "dayjs/plugin/relativeTime"
 import { router, Stack } from "expo-router"
-import { SlidersHorizontal } from "lucide-react-native"
 import { useMemo, useState } from "react"
 import { Alert } from "react-native"
 
@@ -32,17 +24,6 @@ const STATUS_FILTERS: FormPickerOption<DeploymentStatusFilter>[] = [
   { value: "failed", label: "Failed" },
   { value: "success", label: "Success" },
 ]
-
-const STATUS_ICON: Record<
-  DeploymentStatus,
-  { icon: NativeIconName; tone?: "success" | "warning" | "danger" | "neutral" }
-> = {
-  queued: { icon: "queued", tone: "warning" },
-  running: { icon: "running" },
-  success: { icon: "healthy", tone: "success" },
-  failed: { icon: "failed", tone: "danger" },
-  cancelled: { icon: "failed", tone: "neutral" },
-}
 
 type FilterKey = "server" | "project" | "resource"
 
@@ -156,9 +137,9 @@ export default function DeploymentsScreen() {
             onChangeText: ({ nativeEvent }) => setFilters({ query: nativeEvent.text }),
             onCancelButtonPress: () => setFilters({ query: "" }),
           },
-          headerRight: () => <DeploymentFiltersMenu />,
         }}
       />
+      <DeploymentFiltersToolbar />
 
       <NativeForm onRefresh={() => refreshDeployments()}>
         <NativeForm.Segmented
@@ -168,28 +149,23 @@ export default function DeploymentsScreen() {
         />
 
         {activeDeployments.map((deployment) => {
-          const stages = deploymentStages(deployment)
-          const stageIndex = Math.max(
-            0,
-            stages.findIndex((stage) => stage.status === "current")
-          )
-          const progress = deployment.status === "queued" ? 0.08 : (stageIndex + 0.5) / stages.length
+          const progress = deploymentProgress(deployment)
           const busy = notificationBusyId === deployment.id
 
           return (
             <NativeForm.Section key={deployment.id} title="Active Deployment">
               <NativeForm.Row
-                icon={STATUS_ICON[deployment.status].icon}
+                icon={DEPLOYMENT_STATUS_PRESENTATION[deployment.status].icon}
                 title={deployment.resourceName}
                 subtitle={deploymentLocation(deployment)}
                 value={STATUS_LABELS[deployment.status]}
                 onPress={() => openDeployment(deployment)}
               />
               <NativeForm.Progress
-                title={stages[stageIndex]?.name ?? "Starting"}
+                title={progress.stage}
                 subtitle={`Running for ${deploymentDuration(deployment)}`}
-                value={progress}
-                label={`${Math.round(progress * 100)}%`}
+                value={progress.value}
+                label={`${Math.round(progress.value * 100)}%`}
               />
               <NativeForm.Toggle
                 icon="notify"
@@ -230,7 +206,7 @@ export default function DeploymentsScreen() {
           groupedHistory.map((group) => (
             <NativeForm.Section key={group.label} title={group.label}>
               {group.deployments.map((deployment) => {
-                const status = STATUS_ICON[deployment.status]
+                const status = DEPLOYMENT_STATUS_PRESENTATION[deployment.status]
                 return (
                   <NativeForm.Row
                     key={deployment.id}
@@ -284,9 +260,9 @@ function EmptyDeployments({ hasServers, hasFilters }: { hasServers: boolean; has
 }
 
 /**
- * native filter menu for the header, one submenu per filter
+ * native header filter menu, one submenu per filter
  */
-function DeploymentFiltersMenu() {
+function DeploymentFiltersToolbar() {
   const deployments = useDeploymentStore((state) => state.deployments)
   const filters = useDeploymentStore((state) => state.filters)
   const setFilters = useDeploymentStore((state) => state.setFilters)
@@ -298,55 +274,45 @@ function DeploymentFiltersMenu() {
     resource: unique(deployments.map((deployment) => deployment.resourceName)),
   }
 
-  const submenu = (key: FilterKey, title: string, image: MenuAction["image"]): MenuAction => ({
-    id: key,
-    title: filters[key] ? `${title}: ${filters[key]}` : title,
-    image,
-    subactions: [
-      { id: `${key}:`, title: "Any", state: filters[key] === null ? "on" : "off" },
-      ...options[key].map<MenuAction>((option) => ({
-        id: `${key}:${option}`,
-        title: option,
-        state: filters[key] === option ? "on" : "off",
-      })),
-    ],
-  })
+  // a function rather than a component, since toolbar menus only accept their own item types
+  const submenu = (key: FilterKey, title: string, icon: NativeIconName) => (
+    <Stack.Toolbar.Menu
+      key={key}
+      title={filters[key] ? `${title}: ${filters[key]}` : title}
+      icon={toolbarIcon(icon)}>
+      <Stack.Toolbar.MenuAction isOn={filters[key] === null} onPress={() => setFilters({ [key]: null })}>
+        Any
+      </Stack.Toolbar.MenuAction>
+      {options[key].map((option) => (
+        <Stack.Toolbar.MenuAction
+          key={option}
+          isOn={filters[key] === option}
+          onPress={() => setFilters({ [key]: option })}>
+          {option}
+        </Stack.Toolbar.MenuAction>
+      ))}
+    </Stack.Toolbar.Menu>
+  )
 
   return (
-    <MenuView
-      title={activeFilterCount ? `${activeFilterCount} active` : undefined}
-      onPressAction={({ nativeEvent }) => {
-        const action = nativeEvent.event
-        if (action === "reset") {
-          setFilters({ server: null, project: null, resource: null })
-          return
-        }
-        const separator = action.indexOf(":")
-        if (separator === -1) return
-        const key = action.slice(0, separator) as FilterKey
-        const value = action.slice(separator + 1)
-        setFilters({ [key]: value || null })
-      }}
-      actions={[
-        submenu("server", "Server", NativeIcons.server),
-        submenu("project", "Project", NativeIcons.project),
-        submenu("resource", "Resource", NativeIcons.resource),
-        {
-          id: "reset",
-          title: "Reset Filters",
-          image: NativeIcons.reset,
-          attributes: { destructive: true, disabled: activeFilterCount === 0 },
-        },
-      ]}>
-      <Button
-        variant="ghost"
+    <Stack.Toolbar placement="right">
+      <Stack.Toolbar.Menu
+        icon={toolbarIcon("filter")}
+        title={activeFilterCount ? `${activeFilterCount} active` : undefined}
         accessibilityLabel={`Filters${activeFilterCount ? `, ${activeFilterCount} active` : ""}`}>
-        <Icon
-          as={SlidersHorizontal}
-          className={activeFilterCount ? "text-teal-600 dark:text-pink-500" : undefined}
-        />
-      </Button>
-    </MenuView>
+        {activeFilterCount ? <Stack.Toolbar.Badge>{String(activeFilterCount)}</Stack.Toolbar.Badge> : null}
+        {submenu("server", "Server", "server")}
+        {submenu("project", "Project", "project")}
+        {submenu("resource", "Resource", "resource")}
+        <Stack.Toolbar.MenuAction
+          icon={toolbarIcon("reset")}
+          destructive
+          disabled={activeFilterCount === 0}
+          onPress={() => setFilters({ server: null, project: null, resource: null })}>
+          Reset Filters
+        </Stack.Toolbar.MenuAction>
+      </Stack.Toolbar.Menu>
+    </Stack.Toolbar>
   )
 }
 

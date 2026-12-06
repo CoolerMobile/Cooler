@@ -2,19 +2,24 @@ import { useAppTheme } from "@/components/custom/theme"
 import { NativeHost } from "@/components/native/host"
 import { NativeIcons, type NativeIconName } from "@/components/native/icons"
 import type {
+  FormHostedProps,
   FormButtonProps,
   FormEmptyProps,
   FormLoadingProps,
   FormPickerProps,
   FormProgressProps,
   FormProps,
+  FormRowAction,
   FormRowProps,
   FormSectionProps,
   FormSegmentedProps,
   FormSheetProps,
+  FormTextFieldProps,
   FormTimeProps,
   FormToggleProps,
 } from "@/components/native/form.types"
+import { RNHostView, TextInput } from "@expo/ui"
+import * as Clipboard from "expo-clipboard"
 import {
   Box,
   CircularProgressIndicator,
@@ -49,8 +54,18 @@ import {
   verticalScroll,
 } from "@expo/ui/jetpack-compose/modifiers"
 import { BACKGROUND } from "@/lib/theme"
-import { Children, isValidElement, useEffect, useRef, useState, type ReactNode } from "react"
-import type { ImageSourcePropType } from "react-native"
+import {
+  Children,
+  cloneElement,
+  Fragment,
+  isValidElement,
+  useEffect,
+  useRef,
+  useState,
+  type ReactElement,
+  type ReactNode,
+} from "react"
+import { View, type ImageSourcePropType } from "react-native"
 
 export type * from "@/components/native/form.types"
 
@@ -178,11 +193,32 @@ function Sheet({ children, open, onDismiss }: FormSheetProps) {
 }
 
 /**
+ * section rows, with fragments unwrapped so each row is clipped on its own
+ *
+ * rows inside a fragment are rekeyed under the fragment key so rows from
+ * different fragments never share a key
+ *
+ * @param children section children
+ * @param prefix enclosing fragment keys
+ *
+ * @returns {ReactElement[]} rows
+ */
+const flattenRows = (children: ReactNode, prefix = ""): ReactElement[] =>
+  Children.toArray(children).flatMap((child) => {
+    if (!isValidElement(child)) return []
+    const key = `${prefix}${child.key ?? ""}`
+
+    return child.type === Fragment
+      ? flattenRows((child.props as { children?: ReactNode }).children, `${key}/`)
+      : [prefix ? cloneElement(child, { key }) : child]
+  })
+
+/**
  * form section, rows are clipped into a connected group
  */
 function Section({ children, title, footer }: FormSectionProps) {
   const colors = useMaterialColors()
-  const rows = Children.toArray(children).filter(isValidElement)
+  const rows = flattenRows(children)
 
   return (
     <Column verticalArrangement={{ spacedBy: 4 }} modifiers={[fillMaxWidth()]}>
@@ -267,8 +303,29 @@ function RowShell({
  *
  * android rows skip the ios disclosure chevron and show actions as icon buttons
  */
-function Row({ value, valueColor, trailingIcon, actions, chevron: _chevron, ...props }: FormRowProps) {
+function Row({
+  value,
+  valueColor,
+  trailingIcon,
+  actions: rowActions,
+  chevron: _chevron,
+  copyable,
+  ...props
+}: FormRowProps) {
   const colors = useMaterialColors()
+  // compose text cannot be selected, so copyable subtitles get a copy button
+  const subtitle = props.subtitle
+  const actions: FormRowAction[] | undefined =
+    copyable && subtitle
+      ? [
+          ...(rowActions ?? []),
+          {
+            title: `Copy ${props.title}`,
+            icon: "copy",
+            onPress: () => void Clipboard.setStringAsync(subtitle),
+          },
+        ]
+      : rowActions
   const hasActions = Boolean(actions?.length)
 
   return (
@@ -476,6 +533,29 @@ function Loading({ title }: FormLoadingProps) {
 }
 
 /**
+ * inline text field row
+ */
+function TextFieldRow({ secure, onSubmit, ...props }: FormTextFieldProps) {
+  const colors = useMaterialColors()
+
+  return (
+    <ListItem colors={{ containerColor: colors.surfaceContainer }} modifiers={[fillMaxWidth()]}>
+      <ListItem.HeadlineContent>
+        <TextInput
+          {...props}
+          secureTextEntry={secure}
+          onSubmitEditing={onSubmit}
+          textStyle={{ color: colors.onSurface, fontSize: 16 }}
+          placeholderTextColor={colors.onSurfaceVariant}
+          cursorColor={colors.primary}
+          modifiers={[fillMaxWidth()]}
+        />
+      </ListItem.HeadlineContent>
+    </ListItem>
+  )
+}
+
+/**
  * tinted action row
  */
 function ButtonRow({ icon, title, onPress, role = "default", disabled }: FormButtonProps) {
@@ -494,6 +574,21 @@ function ButtonRow({ icon, title, onPress, role = "default", disabled }: FormBut
   )
 }
 
+/**
+ * react native content hosted in a form row
+ */
+function HostedRow({ children, height }: FormHostedProps) {
+  const colors = useMaterialColors()
+
+  return (
+    <Box modifiers={[fillMaxWidth(), background(colors.surfaceContainer), padding(16, 12, 16, 12)]}>
+      <RNHostView matchContents={{ vertical: true }}>
+        <View style={{ height, width: "100%", overflow: "hidden", borderRadius: 12 }}>{children}</View>
+      </RNHostView>
+    </Box>
+  )
+}
+
 export const NativeForm = Object.assign(Form, {
   Sheet,
   Section,
@@ -501,7 +596,9 @@ export const NativeForm = Object.assign(Form, {
   Toggle: ToggleRow,
   Picker: PickerRow,
   Time: TimeRow,
+  TextField: TextFieldRow,
   Button: ButtonRow,
+  Hosted: HostedRow,
   Segmented,
   Progress: ProgressRow,
   Empty,

@@ -1,5 +1,5 @@
 import type { NativeIconName } from "@/components/native/icons"
-import type { ReactNode } from "react"
+import type { ReactElement, ReactNode } from "react"
 
 export type FormProps = {
   children?: ReactNode
@@ -57,6 +57,8 @@ export type FormRowProps = RowBase & {
   chevron?: boolean
   /** max lines for the subtitle */
   subtitleLines?: number
+  /** lets the subtitle be copied, text selection on ios and a copy button on android */
+  copyable?: boolean
 }
 
 export type FormToggleProps = RowBase & {
@@ -111,10 +113,35 @@ export type FormLoadingProps = {
   title: string
 }
 
+/**
+ * inline text field row, uncontrolled so typing stays native
+ */
+export type FormTextFieldProps = {
+  placeholder?: string
+  defaultValue?: string
+  onChangeText: (text: string) => void
+  onSubmit?: (text: string) => void
+  autoCapitalize?: "none" | "sentences" | "words" | "characters"
+  autoCorrect?: boolean
+  secure?: boolean
+  keyboardType?: "default" | "url" | "email-address"
+  returnKeyType?: "done" | "next" | "go"
+}
+
 export type FormButtonProps = {
   icon?: NativeIconName
   title: string
   onPress: () => void
   role?: "default" | "destructive"
   disabled?: boolean
+}
+
+/**
+ * react native content hosted in a form row, for views with no native
+ * counterpart such as a camera preview
+ */
+export type FormHostedProps = {
+  children: ReactElement
+  /** row content height */
+  height: number
 }

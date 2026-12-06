@@ -2,6 +2,7 @@ import type { BridgeEventSeverity } from "@/lib/cooler-cloud/bridge"
 import type { NativeIconName } from "@/components/native/icons"
 import { STATUS_COLORS } from "@/lib/theme"
 import { HealthStatus } from "@/lib/types/coolify"
+import type { DeploymentStatus } from "@/lib/types/deployment"
 
 type StatusTone = keyof (typeof STATUS_COLORS)["light"]
 
@@ -25,3 +26,17 @@ export const SEVERITY_PRESENTATION: Record<BridgeEventSeverity, { icon: NativeIc
     warning: { icon: "degraded", tone: "warning" },
     error: { icon: "failed", tone: "danger" },
   }
+
+/**
+ * native icon and color tone for each deployment status, running uses the accent
+ */
+export const DEPLOYMENT_STATUS_PRESENTATION: Record<
+  DeploymentStatus,
+  { icon: NativeIconName; tone?: StatusTone }
+> = {
+  queued: { icon: "queued", tone: "warning" },
+  running: { icon: "running" },
+  success: { icon: "healthy", tone: "success" },
+  failed: { icon: "failed", tone: "danger" },
+  cancelled: { icon: "failed", tone: "neutral" },
+}

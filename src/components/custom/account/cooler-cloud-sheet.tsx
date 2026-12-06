@@ -1,17 +1,12 @@
-import { BottomSheet, BottomSheetTextInput } from "@/components/ui/bottom-sheet"
-import { Button } from "@/components/ui/button"
-import { Icon } from "@/components/ui/icon"
-import { Label } from "@/components/ui/label"
-import { Text } from "@/components/ui/text"
+import { NativeForm } from "@/components/native/form"
 import { codeFromScan, isPairLink } from "@/lib/cooler-cloud/session-utils"
 import { isDemoToken } from "@/lib/demo/fixtures"
 import { useAccount } from "@/lib/hooks/account/session"
 import { useAccountStore } from "@/lib/stores/account"
 import type { BridgeLink } from "@/lib/types/account"
 import { CameraView, useCameraPermissions } from "expo-camera"
-import { CloudCheck, KeyRound, QrCode, Server, Trash2, Unlink, X } from "lucide-react-native"
 import { useEffect, useRef, useState } from "react"
-import { ActivityIndicator, Alert, View } from "react-native"
+import { Alert, Platform } from "react-native"
 
 type CoolerCloudSheetProps = {
   open: boolean
@@ -27,10 +22,10 @@ const errorMessage = (error: unknown, fallback: string) => (error instanceof Err
  * alternatives, or the signed in account with its paired bridges, pairing,
  * unpairing, sign out and account deletion
  *
- * the qr scanner renders inline inside this native sheet rather than in a
- * separate react-native modal: stacking an rn modal on top of the native
- * sheet silently fails to present on ios and leaves a touch-blocking layer
- * behind once dismissed
+ * the qr scanner renders inline inside this native sheet, hosted in a form
+ * row, rather than in a separate react-native modal: stacking an rn modal on
+ * top of the native sheet silently fails to present on ios and leaves a
+ * touch-blocking layer behind once dismissed
  */
 export const CoolerCloudSheet = ({ open, onOpenChange }: CoolerCloudSheetProps) => {
   const {
@@ -55,8 +50,16 @@ export const CoolerCloudSheet = ({ open, onOpenChange }: CoolerCloudSheetProps) 
   const [permission, requestPermission] = useCameraPermissions()
 
   const [busy, setBusy] = useState(false)
-  const [manualOpen, setManualOpen] = useState(false)
+  // mirrors busy so every action checks ownership when it runs, not when it rendered,
+  // which keeps a double submit or a stale confirmation from starting a second action
+  const busyRef = useRef(false)
+  const updateBusy = (value: boolean) => {
+    busyRef.current = value
+    setBusy(value)
+  }
   const [codeValue, setCodeValue] = useState("")
+  const [fieldKey, setFieldKey] = useState(0)
+  const canSubmitCode = !busy && codeValue.trim().length > 0
   const [scannerOpen, setScannerOpen] = useState(false)
   // a ref, not state, so the camera's rapid repeat callbacks see it flip at once
   const scanHandled = useRef(false)
@@ -65,48 +68,53 @@ export const CoolerCloudSheet = ({ open, onOpenChange }: CoolerCloudSheetProps) 
 
   const close = () => {
     onOpenChange(false)
-    setManualOpen(false)
     setCodeValue("")
+    setFieldKey((current) => current + 1)
     setScannerOpen(false)
   }
 
   const runSignIn = async (action: () => Promise<unknown>) => {
+    if (busyRef.current) return
     try {
-      setBusy(true)
+      updateBusy(true)
       await action()
       close()
     } catch (error) {
       Alert.alert("Sign in failed", errorMessage(error, "Could not sign in to CoolerCloud."))
     } finally {
-      setBusy(false)
+      updateBusy(false)
     }
   }
 
   const runPairing = async (scanned: string) => {
+    if (busyRef.current) return
     try {
-      setBusy(true)
+      updateBusy(true)
       const link = await completePairingFromLink(scanned)
       close()
       Alert.alert("Bridge paired", `${link.name} is linked, and this device will receive its notifications.`)
     } catch (error) {
       Alert.alert("Pairing failed", errorMessage(error, "Could not pair the bridge."))
     } finally {
-      setBusy(false)
+      updateBusy(false)
     }
   }
 
   const runUnpair = async (link: BridgeLink) => {
+    // pairing or sign out may have started while the confirmation was open
+    if (busyRef.current) return
     try {
-      setBusy(true)
+      updateBusy(true)
       await unpairBridge(link)
     } catch (error) {
       Alert.alert("Unpair failed", errorMessage(error, "Could not unpair the bridge."))
     } finally {
-      setBusy(false)
+      updateBusy(false)
     }
   }
 
   const confirmUnpair = (link: BridgeLink) => {
+    if (busyRef.current) return
     Alert.alert(
       "Unpair bridge",
       `${link.name} will stop sending notifications to this device and leave your account.`,
@@ -165,27 +173,29 @@ export const CoolerCloudSheet = ({ open, onOpenChange }: CoolerCloudSheetProps) 
   }
 
   const handleSignOut = async () => {
+    if (busyRef.current) return
     try {
-      setBusy(true)
+      updateBusy(true)
       await signOut()
       close()
     } catch (error) {
       Alert.alert("Sign out failed", errorMessage(error, "Could not sign out of CoolerCloud."))
     } finally {
-      setBusy(false)
+      updateBusy(false)
     }
   }
 
   const runDeleteAccount = async () => {
+    if (busyRef.current) return
     try {
-      setBusy(true)
+      updateBusy(true)
       await deleteAccount()
       close()
       Alert.alert("Account deleted", "Your CoolerCloud account and its bridges have been deleted.")
     } catch (error) {
       Alert.alert("Delete failed", errorMessage(error, "Could not delete your CoolerCloud account."))
     } finally {
-      setBusy(false)
+      updateBusy(false)
     }
   }
 
@@ -200,155 +210,147 @@ export const CoolerCloudSheet = ({ open, onOpenChange }: CoolerCloudSheetProps) 
     )
   }
 
-  return (
-    <BottomSheet
-      key="cooler-cloud-sheet"
-      index={open ? 0 : -1}
-      onDismiss={close}
-      enablePanDownToClose
-      snapPoints={["60%"]}>
-      {scannerOpen ? (
-        <View className="gap-5 p-4">
-          <View className="gap-1">
-            <Text className="text-xl font-semibold">Scan QR</Text>
-            <Text className="text-sm text-muted-foreground">
-              {scanMode === "pair"
-                ? "Point your camera at the bridge pairing QR code from CoolerCloud."
-                : "Point your camera at the CoolerCloud sign in QR code."}
-            </Text>
-          </View>
+  const scanDescription =
+    scanMode === "pair"
+      ? "Point your camera at the bridge pairing QR code from CoolerCloud."
+      : "Point your camera at the CoolerCloud sign in QR code."
 
-          <View className="h-64 w-full overflow-hidden rounded-2xl bg-black">
+  return (
+    <NativeForm.Sheet open={open} onDismiss={close} fraction={0.7}>
+      {scannerOpen ? (
+        <NativeForm.Section title="Scan QR Code" footer={scanDescription}>
+          {/* the camera has no native form counterpart, so it stays react native */}
+          <NativeForm.Hosted height={256}>
             <CameraView
-              style={{ flex: 1 }}
+              style={{ flex: 1, backgroundColor: "black" }}
               facing="back"
               barcodeScannerSettings={{ barcodeTypes: ["qr"] }}
               onBarcodeScanned={({ data }) => handleScan(data)}
             />
-          </View>
+          </NativeForm.Hosted>
+          <NativeForm.Button
+            icon="dismiss"
+            title="Cancel"
+            onPress={() => setScannerOpen(false)}
+            disabled={busy}
+          />
+        </NativeForm.Section>
+      ) : session ? (
+        <>
+          <NativeForm.Section
+            title="CoolerCloud"
+            footer="Your account is linked. Coolify events are delivered to this device as push notifications.">
+            <NativeForm.Row
+              icon="account"
+              title={session.user.name ?? "Signed In"}
+              subtitle={session.user.email}
+            />
+          </NativeForm.Section>
 
-          <Button variant="outline" onPress={() => setScannerOpen(false)} disabled={busy}>
-            <Icon as={X} />
-            <Text>Cancel</Text>
-          </Button>
-        </View>
+          <NativeForm.Section
+            title="Bridges"
+            footer={
+              bridges.length > 0 && Platform.OS === "ios"
+                ? "Swipe a bridge to unpair it from this device."
+                : undefined
+            }>
+            {bridges.length === 0 ? (
+              <NativeForm.Row
+                icon="server"
+                title="No Bridges Paired"
+                subtitle="Pair a bridge to receive its notifications."
+              />
+            ) : (
+              bridges.map((link) => (
+                <NativeForm.Row
+                  key={link.cloudBridgeId}
+                  icon="server"
+                  title={link.name}
+                  subtitle={link.baseUrl}
+                  subtitleLines={1}
+                  actions={[
+                    {
+                      title: "Unpair",
+                      icon: "unpair",
+                      role: "destructive",
+                      onPress: () => confirmUnpair(link),
+                    },
+                  ]}
+                />
+              ))
+            )}
+            <NativeForm.Button
+              icon="scan"
+              title="Pair a Bridge"
+              onPress={() => void openScanner("pair")}
+              disabled={busy}
+            />
+          </NativeForm.Section>
+
+          <NativeForm.Section>
+            <NativeForm.Button
+              icon="signOut"
+              title={busy ? "Signing Out…" : "Sign Out"}
+              role="destructive"
+              onPress={() => void handleSignOut()}
+              disabled={busy}
+            />
+            {/* the demo account is sample data, there is nothing to delete */}
+            {isDemoToken(token) ? null : (
+              <NativeForm.Button
+                icon="trash"
+                title="Delete Account"
+                role="destructive"
+                onPress={confirmDeleteAccount}
+                disabled={busy}
+              />
+            )}
+          </NativeForm.Section>
+        </>
       ) : (
-        <View className="gap-5 p-4">
-          <View className="gap-1">
-            <Text className="text-xl font-semibold">CoolerCloud</Text>
-            <Text className="text-sm text-muted-foreground">
-              {session
-                ? "Your account is linked. Coolify events are delivered to this device as push notifications."
-                : "Sign in to receive Coolify notifications through CoolerBridge, even when the app is closed."}
-            </Text>
-          </View>
+        <>
+          <NativeForm.Section
+            title="CoolerCloud"
+            footer="Sign in to receive Coolify notifications through CoolerBridge, even when the app is closed.">
+            <NativeForm.Button
+              icon="cloud"
+              title={busy ? "Signing In…" : "Continue with CoolerCloud"}
+              onPress={() => void runSignIn(signInWithBrowser)}
+              disabled={busy}
+            />
+            <NativeForm.Button
+              icon="scan"
+              title="Scan QR Code"
+              onPress={() => void openScanner("signin")}
+              disabled={busy}
+            />
+          </NativeForm.Section>
 
-          {session ? (
-            <View className="gap-4">
-              <View className="flex-row items-center gap-3 rounded-md border border-input bg-card p-4">
-                <Icon as={CloudCheck} />
-                <View className="flex-1">
-                  <Text className="font-medium">{session.user.name ?? "Signed in"}</Text>
-                  <Text className="text-sm text-muted-foreground">{session.user.email}</Text>
-                </View>
-              </View>
-              {/* paired bridges */}
-              <View className="gap-2">
-                <Text className="text-sm font-medium">Bridges</Text>
-                {bridges.length === 0 ? (
-                  <Text className="text-sm text-muted-foreground">No bridges paired yet.</Text>
-                ) : (
-                  bridges.map((link) => (
-                    <View
-                      key={link.cloudBridgeId}
-                      className="flex-row items-center gap-3 rounded-md border border-input bg-card py-2 pl-4 pr-2">
-                      <Icon as={Server} />
-                      <View className="flex-1">
-                        <Text className="font-medium" numberOfLines={1}>
-                          {link.name}
-                        </Text>
-                        <Text className="text-sm text-muted-foreground" numberOfLines={1}>
-                          {link.baseUrl}
-                        </Text>
-                      </View>
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        onPress={() => confirmUnpair(link)}
-                        disabled={busy}
-                        accessibilityLabel={`Unpair ${link.name}`}>
-                        <Icon as={Unlink} className="text-destructive" />
-                      </Button>
-                    </View>
-                  ))
-                )}
-              </View>
-
-              <Button variant="outline" onPress={() => openScanner("pair")} disabled={busy}>
-                <Icon as={QrCode} />
-                <Text>Pair a Bridge</Text>
-              </Button>
-              <Button variant="destructive" onPress={handleSignOut} disabled={busy}>
-                {busy ? <ActivityIndicator /> : null}
-                <Text>Sign out</Text>
-              </Button>
-              {/* the demo account is sample data, there is nothing to delete */}
-              {isDemoToken(token) ? null : (
-                <Button variant="ghost" onPress={confirmDeleteAccount} disabled={busy}>
-                  <Icon as={Trash2} className="text-destructive" />
-                  <Text className="text-destructive">Delete account</Text>
-                </Button>
-              )}
-            </View>
-          ) : (
-            <View className="gap-4">
-              <Button onPress={() => runSignIn(signInWithBrowser)} disabled={busy}>
-                {busy ? <ActivityIndicator /> : <Icon as={CloudCheck} />}
-                <Text>Continue with CoolerCloud</Text>
-              </Button>
-
-              <View className="flex-row gap-3">
-                <Button
-                  className="flex-1"
-                  variant="outline"
-                  onPress={() => setManualOpen((value) => !value)}
-                  disabled={busy}>
-                  <Icon as={KeyRound} />
-                  <Text>Enter code</Text>
-                </Button>
-                <Button
-                  className="flex-1"
-                  variant="outline"
-                  onPress={() => openScanner("signin")}
-                  disabled={busy}>
-                  <Icon as={QrCode} />
-                  <Text>Scan QR</Text>
-                </Button>
-              </View>
-
-              {manualOpen && (
-                <View className="gap-2">
-                  <Label>Sign in code</Label>
-                  <BottomSheetTextInput
-                    className="rounded-md border border-input bg-card px-3 py-4 text-foreground"
-                    autoCorrect={false}
-                    autoCapitalize="none"
-                    placeholder="Paste the code from CoolerCloud"
-                    value={codeValue}
-                    onChangeText={setCodeValue}
-                  />
-                  <Button
-                    onPress={() => runSignIn(() => completeSignInWithCode(codeValue))}
-                    disabled={busy || codeValue.trim().length === 0}>
-                    {busy ? <ActivityIndicator /> : null}
-                    <Text>Sign in</Text>
-                  </Button>
-                </View>
-              )}
-            </View>
-          )}
-        </View>
+          <NativeForm.Section title="Sign In Code" footer="Paste the code shown by CoolerCloud.">
+            {/* remounted on every presentation so a stale code never carries over, seeded with the stored code so it survives the scanner */}
+            <NativeForm.TextField
+              key={fieldKey}
+              defaultValue={codeValue}
+              placeholder="Sign in code"
+              autoCapitalize="none"
+              autoCorrect={false}
+              returnKeyType="go"
+              onChangeText={setCodeValue}
+              onSubmit={(text) => {
+                // use the submitted text, the latest edit may not have reached state yet
+                setCodeValue(text)
+                if (text.trim().length > 0) void runSignIn(() => completeSignInWithCode(text))
+              }}
+            />
+            <NativeForm.Button
+              icon="key"
+              title="Sign In"
+              onPress={() => void runSignIn(() => completeSignInWithCode(codeValue))}
+              disabled={!canSubmitCode}
+            />
+          </NativeForm.Section>
+        </>
       )}
-    </BottomSheet>
+    </NativeForm.Sheet>
   )
 }

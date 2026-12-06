@@ -1,10 +1,7 @@
 import { NativeForm } from "@/components/native/form"
 import { useStatusColors } from "@/components/native/host"
-import { NativeIcons } from "@/components/native/icons"
+import { toolbarIcon } from "@/components/native/icons"
 import { SEVERITY_PRESENTATION } from "@/components/native/status"
-import { Button } from "@/components/ui/button"
-import { Icon } from "@/components/ui/icon"
-import { MenuView } from "@/components/ui/menu"
 import { useScreenOptions } from "@/lib/hooks/screen-options"
 import { useFlipPrivacy } from "@/lib/hooks/security/flip-privacy"
 import {
@@ -22,7 +19,6 @@ import {
 } from "@/lib/storage/notifications"
 import dayjs from "dayjs"
 import { router, Stack, useFocusEffect } from "expo-router"
-import { Filter } from "lucide-react-native"
 import { useCallback, useState } from "react"
 import { Alert, Platform } from "react-native"
 
@@ -109,17 +105,15 @@ export default function NotificationsScreen() {
           title: "Notifications",
           headerBackButtonDisplayMode: "minimal",
           headerTransparent: Platform.OS === "ios",
-          headerRight: () => (
-            <FilterNotifications
-              order={order}
-              source={source}
-              hasNotifications={Boolean(notifications?.length)}
-              onOrderChange={setOrder}
-              onSourceChange={setSource}
-              onDeleteAll={confirmDeleteAll}
-            />
-          ),
         })}
+      />
+      <NotificationsToolbar
+        order={order}
+        source={source}
+        hasNotifications={Boolean(notifications?.length)}
+        onOrderChange={setOrder}
+        onSourceChange={setSource}
+        onDeleteAll={confirmDeleteAll}
       />
 
       <NativeForm onRefresh={load}>
@@ -170,9 +164,9 @@ export default function NotificationsScreen() {
 }
 
 /**
- * header menu for ordering, source filtering and clearing the archive
+ * native header menu for ordering, source filtering and clearing the archive
  */
-const FilterNotifications = ({
+const NotificationsToolbar = ({
   order,
   source,
   hasNotifications,
@@ -187,56 +181,40 @@ const FilterNotifications = ({
   onSourceChange: (source: NotificationSource) => void
   onDeleteAll: () => void
 }) => (
-  <MenuView
-    onPressAction={({ nativeEvent }) => {
-      const action = nativeEvent.event
-      if (action === "ascending" || action === "descending") {
-        onOrderChange(action)
-      } else if (action === "all" || action === "local" || action === "webhook") {
-        onSourceChange(action)
-      } else if (action === "delete") {
-        onDeleteAll()
-      }
-    }}
-    actions={[
-      {
-        id: "ordering",
-        title: "Ordering",
-        image: NativeIcons.sort,
-        subactions: [
-          { id: "descending", title: "Newest First", state: order === "descending" ? "on" : "off" },
-          { id: "ascending", title: "Oldest First", state: order === "ascending" ? "on" : "off" },
-        ],
-      },
-      {
-        id: "source",
-        title: "Source",
-        image: NativeIcons.filter,
-        subactions: [
-          { id: "all", title: "All", state: source === "all" ? "on" : "off" },
-          {
-            id: "local",
-            title: SOURCE_LABELS.local,
-            image: NativeIcons.sourceLocal,
-            state: source === "local" ? "on" : "off",
-          },
-          {
-            id: "webhook",
-            title: SOURCE_LABELS.webhook,
-            image: NativeIcons.sourceRemote,
-            state: source === "webhook" ? "on" : "off",
-          },
-        ],
-      },
-      {
-        id: "delete",
-        title: "Delete All Entries",
-        image: NativeIcons.trash,
-        attributes: { destructive: true, disabled: !hasNotifications },
-      },
-    ]}>
-    <Button variant="ghost" accessibilityLabel="Filter notifications">
-      <Icon as={Filter} />
-    </Button>
-  </MenuView>
+  <Stack.Toolbar placement="right">
+    <Stack.Toolbar.Menu icon={toolbarIcon("filter")} accessibilityLabel="Filter notifications">
+      <Stack.Toolbar.Menu title="Ordering" icon={toolbarIcon("sort")}>
+        <Stack.Toolbar.MenuAction isOn={order === "descending"} onPress={() => onOrderChange("descending")}>
+          Newest First
+        </Stack.Toolbar.MenuAction>
+        <Stack.Toolbar.MenuAction isOn={order === "ascending"} onPress={() => onOrderChange("ascending")}>
+          Oldest First
+        </Stack.Toolbar.MenuAction>
+      </Stack.Toolbar.Menu>
+      <Stack.Toolbar.Menu title="Source" icon={toolbarIcon("filter")}>
+        <Stack.Toolbar.MenuAction isOn={source === "all"} onPress={() => onSourceChange("all")}>
+          All
+        </Stack.Toolbar.MenuAction>
+        <Stack.Toolbar.MenuAction
+          icon={toolbarIcon("sourceLocal")}
+          isOn={source === "local"}
+          onPress={() => onSourceChange("local")}>
+          {SOURCE_LABELS.local}
+        </Stack.Toolbar.MenuAction>
+        <Stack.Toolbar.MenuAction
+          icon={toolbarIcon("sourceRemote")}
+          isOn={source === "webhook"}
+          onPress={() => onSourceChange("webhook")}>
+          {SOURCE_LABELS.webhook}
+        </Stack.Toolbar.MenuAction>
+      </Stack.Toolbar.Menu>
+      <Stack.Toolbar.MenuAction
+        icon={toolbarIcon("trash")}
+        destructive
+        disabled={!hasNotifications}
+        onPress={onDeleteAll}>
+        Delete All Entries
+      </Stack.Toolbar.MenuAction>
+    </Stack.Toolbar.Menu>
+  </Stack.Toolbar>
 )

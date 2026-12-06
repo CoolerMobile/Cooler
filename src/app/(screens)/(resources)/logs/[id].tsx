@@ -1,24 +1,26 @@
-import BottomSheet from "@/components/ui/bottom-sheet"
-import { Button } from "@/components/ui/button"
-import { Card } from "@/components/ui/card"
-import { Icon } from "@/components/ui/icon"
-import { Text } from "@/components/ui/text"
+import { NativeForm } from "@/components/native/form"
+import { useStatusColors } from "@/components/native/host"
+import { toolbarIcon } from "@/components/native/icons"
+import { NativeStatusLine } from "@/components/native/status-line"
+import { useNativeSurfaces } from "@/components/native/surfaces"
 import { type ResourceLogRequestTrace, useCoolifyResourceLogs } from "@/lib/hooks/data/coolify-logs"
 import { useScreenOptions } from "@/lib/hooks/screen-options"
 import type { ResourceLogsRouteParams } from "@/lib/types/coolify"
 import dayjs from "dayjs"
 import relativeTime from "dayjs/plugin/relativeTime"
 import { Stack, useIsFocused, useLocalSearchParams } from "expo-router"
-import { CircleCheck, CircleX, Clock3, Info, RefreshCw } from "lucide-react-native"
+import { useHeaderHeight } from "expo-router/react-navigation"
 import { useEffect, useRef, useState } from "react"
 import {
   ActivityIndicator,
-  Pressable,
+  Platform,
   ScrollView,
+  Text,
   type NativeScrollEvent,
   type NativeSyntheticEvent,
   View,
 } from "react-native"
+import { useSafeAreaInsets } from "react-native-safe-area-context"
 
 dayjs.extend(relativeTime)
 
@@ -47,6 +49,8 @@ const latestLogEntry = (content: string | undefined): number | null => {
   const timestamp = Date.parse(timestamps[timestamps.length - 1])
   return Number.isNaN(timestamp) ? null : timestamp
 }
+
+const MONOSPACE = Platform.select({ ios: "Menlo", default: "monospace" })
 
 export default function ResourceLogs() {
   // focus
@@ -111,6 +115,25 @@ export default function ResourceLogs() {
 
   // screen options
   const { options } = useScreenOptions()
+  const headerHeight = useHeaderHeight()
+  const insets = useSafeAreaInsets()
+  const surfaces = useNativeSurfaces()
+  const statusColors = useStatusColors()
+
+  const statusText = activeRequest
+    ? `${activeRequest.label} · ${requestDuration(activeRequest, now)} · Timeout in ${requestRemainingSeconds}s`
+    : [
+        logs.length > 1 ? selectedLog?.source : undefined,
+        requestBlocked && requestCooldownRemaining
+          ? `Refresh available in ${requestCooldownRemaining}`
+          : logsUpdatedAt === null
+            ? "Logs not loaded"
+            : latestEntryAt === null
+              ? lastChecked(logsUpdatedAt)
+              : `Latest log ${dayjs(latestEntryAt).fromNow()} · ${lastChecked(logsUpdatedAt)}`,
+      ]
+        .filter(Boolean)
+        .join(" · ")
 
   // screen
   return (
@@ -118,162 +141,67 @@ export default function ResourceLogs() {
       <Stack.Screen
         options={options({
           title: "Logs",
-          headerRight: () => (
-            <Button
-              variant="ghost"
-              size="icon"
-              accessibilityLabel="Show how runtime logs work"
-              onPress={() => setLogInfoOpen(true)}>
-              <Icon as={Info} size={19} />
-            </Button>
-          ),
+          headerBackButtonDisplayMode: "minimal",
+          headerTransparent: Platform.OS === "ios",
         })}
       />
+      <LogsToolbar
+        sources={logs.map(({ source }) => source)}
+        selectedSource={selectedLog?.source}
+        loaded={logsUpdatedAt !== null}
+        canRefresh={!isRefreshing && !requestBlocked && !activeRequest}
+        onRefresh={() => void refresh()}
+        onSourceChange={(source) => {
+          followsLatestLogRef.current = true
+          setSelectedSource(source)
+        }}
+        onRequests={() => setRequestDetailsOpen(true)}
+        onInfo={() => setLogInfoOpen(true)}
+      />
 
-      {/* logs */}
-      <View className="flex-1 gap-2 px-6 pb-14 pt-4">
-        <View className="gap-2 py-2">
-          <View className="flex-row items-center justify-between gap-3">
-            <View className="min-w-0 shrink flex-row items-center gap-2">
-              <View
-                className={`size-1.5 rounded-full ${
-                  error ? "bg-destructive" : logsUpdatedAt === null ? "bg-muted-foreground" : "bg-emerald-500"
-                }`}
-              />
-              <Text numberOfLines={1} className="shrink text-xs text-muted-foreground">
-                {logsUpdatedAt === null
-                  ? "Logs not loaded"
-                  : latestEntryAt === null
-                    ? "No timestamped entries"
-                    : `Latest log ${dayjs(latestEntryAt).fromNow()}`}
-              </Text>
-            </View>
-          </View>
-
-          {activeRequest ? (
-            <View className="gap-1.5">
-              <View className="flex-row items-center justify-between gap-3">
-                <Text numberOfLines={1} className="min-w-0 flex-1 text-xs text-muted-foreground">
-                  {activeRequest.label} · {requestDuration(activeRequest, now)}
-                </Text>
-                <Text className="text-xs tabular-nums text-muted-foreground">
-                  Timeout in {requestRemainingSeconds}s
-                </Text>
-              </View>
-              <View
-                className="h-1 overflow-hidden rounded-full bg-muted"
-                accessibilityRole="progressbar"
-                accessibilityLabel={`${activeRequest.label} timeout budget`}
-                accessibilityValue={{ min: 0, max: 100, now: Math.round(requestTimeBudgetUsed) }}>
-                <View
-                  className="h-full rounded-full bg-teal-600 dark:bg-pink-500"
-                  style={{ width: `${requestTimeBudgetUsed}%` }}
-                />
-              </View>
-            </View>
-          ) : error ? null : (
-            <View className="flex flex-row items-center justify-between">
-              <Text numberOfLines={1} className="text-xs text-muted-foreground">
-                {requestBlocked && requestCooldownRemaining
-                  ? `Refresh available in ${requestCooldownRemaining}`
-                  : lastChecked(logsUpdatedAt)}
-              </Text>
-
-              <View className="flex-row items-center gap-1">
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="h-8 px-2"
-                  disabled={isRefreshing || requestBlocked}
-                  accessibilityLabel={logsUpdatedAt === null ? "Load runtime logs" : "Refresh runtime logs"}
-                  onPress={() => void refresh()}>
-                  <Icon as={RefreshCw} size={15} className="text-muted-foreground" />
-                  <Text className="text-xs text-muted-foreground">
-                    {logsUpdatedAt === null ? "Load" : "Refresh"}
-                  </Text>
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="h-8 px-2"
-                  accessibilityLabel="Show runtime log request details"
-                  onPress={() => setRequestDetailsOpen(true)}>
-                  <Icon as={Info} size={15} className="text-muted-foreground" />
-                  <Text className="text-xs text-muted-foreground">Requests</Text>
-                </Button>
-              </View>
-            </View>
-          )}
+      <View
+        style={{
+          flex: 1,
+          gap: 12,
+          backgroundColor: surfaces.background,
+          paddingTop: (Platform.OS === "ios" ? headerHeight : 0) + 12,
+          paddingBottom: insets.bottom + 12,
+          paddingHorizontal: 16,
+        }}>
+        <View style={{ paddingHorizontal: 4 }}>
+          <NativeStatusLine
+            text={statusText}
+            progress={activeRequest ? requestTimeBudgetUsed / 100 : undefined}
+          />
         </View>
 
-        {logs.length > 1 ? (
-          <ScrollView
-            horizontal
-            alwaysBounceHorizontal={false}
-            className="max-h-11 grow-0"
-            contentContainerClassName="items-center gap-2 px-0.5"
-            showsHorizontalScrollIndicator={false}>
-            {logs.map(({ source }) => {
-              const selected = source === selectedLog?.source
-
-              return (
-                <Pressable
-                  key={source}
-                  accessibilityRole="tab"
-                  accessibilityState={{ selected }}
-                  className={`h-9 max-w-64 flex-row items-center rounded-lg border px-3 active:opacity-70 ${
-                    selected ? "border-foreground bg-foreground" : "border-border bg-transparent"
-                  }`}
-                  onPress={() => {
-                    followsLatestLogRef.current = true
-                    setSelectedSource(source)
-                  }}>
-                  <Text
-                    numberOfLines={1}
-                    ellipsizeMode="middle"
-                    className={`shrink text-xs font-medium ${
-                      selected ? "text-background" : "text-foreground"
-                    }`}>
-                    {source}
-                  </Text>
-                </Pressable>
-              )
-            })}
-          </ScrollView>
-        ) : null}
-
-        {error ? (
-          <View className="items-center gap-2 py-1">
-            <Text className="text-center text-sm text-destructive">{error}</Text>
-            <Text className="text-center text-xs text-muted-foreground">
-              Automatic retries are off to protect your server.
-            </Text>
-            {requestBlocked && requestCooldownRemaining ? (
-              <Text className="text-center text-xs text-muted-foreground">
-                Further log requests are paused for {requestCooldownRemaining}.
+        {/* log output stays react native, so it can follow the latest line and be selected */}
+        <View style={{ flex: 1, overflow: "hidden", borderRadius: 26, backgroundColor: surfaces.card }}>
+          {error ? (
+            <View style={{ flex: 1, alignItems: "center", justifyContent: "center", gap: 6, padding: 24 }}>
+              <Text style={{ textAlign: "center", fontSize: 15, color: statusColors.danger }}>{error}</Text>
+              <Text style={{ textAlign: "center", fontSize: 13, color: surfaces.secondaryText }}>
+                Automatic retries are off to protect your server.
+                {requestBlocked && requestCooldownRemaining
+                  ? ` Further log requests are paused for ${requestCooldownRemaining}.`
+                  : ""}
               </Text>
-            ) : null}
-          </View>
-        ) : null}
-
-        <Card className="min-h-0 flex-1 overflow-hidden py-0">
-          {isLoading || (isRefreshing && !hasLogs) ? (
-            <View className="flex-1 items-center justify-center gap-3 p-6">
+            </View>
+          ) : isLoading || (isRefreshing && !hasLogs) ? (
+            <View style={{ flex: 1, alignItems: "center", justifyContent: "center", gap: 12, padding: 24 }}>
               <ActivityIndicator />
-              <Text className="text-sm text-muted-foreground">
+              <Text style={{ fontSize: 13, color: surfaces.secondaryText }}>
                 {selectedLog ? `Loading ${selectedLog.source}…` : "Loading logs…"}
               </Text>
             </View>
           ) : !hasLogs ? (
-            <View className="flex-1 items-center justify-center p-6">
-              <Text className="text-center text-sm text-muted-foreground">
-                {error
-                  ? "Logs could not be loaded."
-                  : logsUpdatedAt === null
-                    ? requestBlocked
-                      ? "Log requests are temporarily paused."
-                      : "Preparing the first log snapshot…"
-                    : "No logs available."}
+            <View style={{ flex: 1, alignItems: "center", justifyContent: "center", padding: 24 }}>
+              <Text style={{ textAlign: "center", fontSize: 13, color: surfaces.secondaryText }}>
+                {logsUpdatedAt === null
+                  ? requestBlocked
+                    ? "Log requests are temporarily paused."
+                    : "Preparing the first log snapshot…"
+                  : "No logs available."}
               </Text>
             </View>
           ) : (
@@ -281,19 +209,21 @@ export default function ResourceLogs() {
               key={selectedLog?.source}
               ref={logScrollRef}
               alwaysBounceVertical={false}
-              contentContainerClassName="p-4"
+              contentContainerStyle={{ padding: 16 }}
               onContentSizeChange={() => {
                 if (followsLatestLogRef.current) logScrollRef.current?.scrollToEnd({ animated: false })
               }}
               onScroll={updateFollowState}
               scrollEventThrottle={100}
               showsVerticalScrollIndicator>
-              <Text selectable className="font-mono text-xs">
+              <Text
+                selectable
+                style={{ fontFamily: MONOSPACE, fontSize: 12, lineHeight: 18, color: surfaces.text }}>
                 {selectedLog?.content}
               </Text>
             </ScrollView>
           )}
-        </Card>
+        </View>
       </View>
 
       <LogInfoSheet open={logInfoOpen} onClose={() => setLogInfoOpen(false)} />
@@ -307,82 +237,87 @@ export default function ResourceLogs() {
   )
 }
 
-function LogInfoSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
+/**
+ * native header menu for refreshing, switching sources and log details
+ */
+function LogsToolbar({
+  sources,
+  selectedSource,
+  loaded,
+  canRefresh,
+  onRefresh,
+  onSourceChange,
+  onRequests,
+  onInfo,
+}: {
+  sources: string[]
+  selectedSource?: string
+  loaded: boolean
+  canRefresh: boolean
+  onRefresh: () => void
+  onSourceChange: (source: string) => void
+  onRequests: () => void
+  onInfo: () => void
+}) {
   return (
-    <BottomSheet
-      key="resource-log-info"
-      index={open ? 0 : -1}
-      onDismiss={onClose}
-      enablePanDownToClose
-      snapPoints={["68%"]}>
-      <View className="flex-1 gap-4 px-4 pb-5 pt-2">
-        <View className="flex-row items-center justify-between gap-3">
-          <View className="min-w-0 flex-1">
-            <Text className="text-lg font-bold">How logs work</Text>
-            <Text className="text-xs text-muted-foreground">What happens when Cooler requests logs</Text>
-          </View>
-          <Button variant="ghost" size="sm" onPress={onClose}>
-            <Text>Done</Text>
-          </Button>
-        </View>
-
-        <View className="min-h-0 flex-1 pb-4">
-          <Card className="gap-4 p-4">
-            <View className="flex-row items-start gap-3">
-              <View className="size-6 items-center justify-center rounded-full bg-muted">
-                <Text className="text-xs font-semibold">1</Text>
-              </View>
-              <View className="min-w-0 flex-1 gap-1">
-                <Text className="text-xs font-semibold">One log snapshot</Text>
-                <Text className="text-xs leading-5 text-muted-foreground">
-                  Cooler sends one guarded request when this screen opens. After that, Refresh is always
-                  explicit.
-                </Text>
-              </View>
-            </View>
-
-            <View className="h-px bg-border" />
-
-            <View className="flex-row items-start gap-3">
-              <View className="size-6 items-center justify-center rounded-full bg-muted">
-                <Text className="text-xs font-semibold">2</Text>
-              </View>
-              <View className="min-w-0 flex-1 gap-2">
-                <Text className="text-xs font-semibold">Coolify contacts Docker</Text>
-                <Text className="text-xs leading-5 text-muted-foreground">
-                  Coolify finds the running container, checks its state, then runs:
-                </Text>
-                <View className="rounded-md bg-muted px-3 py-2">
-                  <Text selectable className="font-mono text-[11px] text-foreground">
-                    docker logs
-                  </Text>
-                </View>
-                <Text className="text-xs leading-5 text-muted-foreground">on the resource server.</Text>
-              </View>
-            </View>
-
-            <View className="h-px bg-border" />
-
-            <View className="flex-row items-start gap-3">
-              <View className="size-6 items-center justify-center rounded-full bg-muted">
-                <Text className="text-xs font-semibold">3</Text>
-              </View>
-              <View className="min-w-0 flex-1 gap-1">
-                <Text className="text-xs font-semibold">Automatic once, then bounded</Text>
-                <Text className="text-xs leading-5 text-muted-foreground">
-                  Requests cannot overlap. Uncertain failures pause only log requests for 2m, then 10m, then
-                  1h. Your resource keeps running normally. The bar shows timeout budget, not completion
-                  progress.
-                </Text>
-              </View>
-            </View>
-          </Card>
-        </View>
-      </View>
-    </BottomSheet>
+    <Stack.Toolbar placement="right">
+      <Stack.Toolbar.Menu icon={toolbarIcon("more")} accessibilityLabel="Log options">
+        <Stack.Toolbar.MenuAction icon={toolbarIcon("refresh")} disabled={!canRefresh} onPress={onRefresh}>
+          {loaded ? "Refresh" : "Load Logs"}
+        </Stack.Toolbar.MenuAction>
+        <Stack.Toolbar.Menu title="Source" icon={toolbarIcon("terminal")} hidden={sources.length < 2}>
+          {sources.map((source) => (
+            <Stack.Toolbar.MenuAction
+              key={source}
+              isOn={source === selectedSource}
+              onPress={() => onSourceChange(source)}>
+              {source}
+            </Stack.Toolbar.MenuAction>
+          ))}
+        </Stack.Toolbar.Menu>
+        <Stack.Toolbar.MenuAction icon={toolbarIcon("queued")} onPress={onRequests}>
+          Request Details
+        </Stack.Toolbar.MenuAction>
+        <Stack.Toolbar.MenuAction icon={toolbarIcon("info")} onPress={onInfo}>
+          How Logs Work
+        </Stack.Toolbar.MenuAction>
+      </Stack.Toolbar.Menu>
+    </Stack.Toolbar>
   )
 }
 
+/**
+ * native sheet explaining how log requests work
+ */
+function LogInfoSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
+  return (
+    <NativeForm.Sheet open={open} onDismiss={onClose} fraction={0.6}>
+      <NativeForm.Section
+        title="How Logs Work"
+        footer="The bar under the status shows the timeout budget, not completion progress.">
+        <NativeForm.Row
+          icon="logs"
+          title="One Log Snapshot"
+          subtitle="Cooler sends one guarded request when this screen opens. After that, refreshing is always explicit."
+        />
+        <NativeForm.Row
+          icon="terminal"
+          title="Coolify Contacts Docker"
+          subtitle="Coolify finds the running container, checks its state, then runs docker logs on the resource server."
+        />
+        <NativeForm.Row
+          icon="queued"
+          title="Automatic Once, Then Bounded"
+          subtitle="Requests cannot overlap. Uncertain failures pause only log requests for 2m, then 10m, then 1h. Your resource keeps running normally."
+        />
+      </NativeForm.Section>
+    </NativeForm.Sheet>
+  )
+}
+
+/**
+ * native sheet listing recent log requests
+ */
 function RequestDetailsSheet({
   now,
   open,
@@ -394,84 +329,42 @@ function RequestDetailsSheet({
   requests: ResourceLogRequestTrace[]
   onClose: () => void
 }) {
-  return (
-    <BottomSheet
-      key="resource-log-request-details"
-      index={open ? 0 : -1}
-      onDismiss={onClose}
-      enablePanDownToClose
-      snapPoints={["78%"]}>
-      <View className="flex-1 gap-4 px-4 pb-5 pt-2">
-        <View className="flex-row items-center justify-between gap-3">
-          <View className="min-w-0 flex-1">
-            <Text className="text-lg font-bold">Request details</Text>
-            <Text className="text-xs text-muted-foreground">Up to 20 recent requests</Text>
-          </View>
-          <Button variant="ghost" size="sm" onPress={onClose}>
-            <Text>Done</Text>
-          </Button>
-        </View>
-
-        <ScrollView
-          className="min-h-0 flex-1"
-          contentContainerClassName="gap-3 pb-4"
-          showsVerticalScrollIndicator>
-          {requests.length === 0 ? (
-            <View className="items-center gap-2 py-12">
-              <Icon as={Clock3} size={24} className="text-muted-foreground" />
-              <Text className="text-sm text-muted-foreground">No requests have been made yet.</Text>
-            </View>
-          ) : (
-            [...requests]
-              .reverse()
-              .map((request) => <RequestTraceCard key={request.id} now={now} request={request} />)
-          )}
-        </ScrollView>
-      </View>
-    </BottomSheet>
-  )
-}
-
-function RequestTraceCard({ now, request }: { now: number; request: ResourceLogRequestTrace }) {
-  const pending = request.state === "pending"
-  const success = request.state === "success"
-  const timeoutSeconds = Math.round(request.timeoutMs / 1_000)
+  const statusColors = useStatusColors()
 
   return (
-    <Card className="gap-3 p-4">
-      <View className="flex-row items-start gap-3">
-        <Icon
-          as={pending ? Clock3 : success ? CircleCheck : CircleX}
-          size={18}
-          className={pending ? "text-muted-foreground" : success ? "text-emerald-500" : "text-destructive"}
+    <NativeForm.Sheet open={open} onDismiss={onClose} fraction={0.75}>
+      {requests.length === 0 ? (
+        <NativeForm.Empty
+          icon="queued"
+          title="No Requests Yet"
+          description="Log requests will appear here."
         />
-        <View className="min-w-0 flex-1 gap-0.5">
-          <View className="flex-row items-center justify-between gap-3">
-            <Text numberOfLines={1} className="min-w-0 flex-1 text-sm font-semibold">
-              {request.label}
-            </Text>
-            <Text className="text-xs tabular-nums text-muted-foreground">
-              {requestDuration(request, now)}
-            </Text>
-          </View>
-          <Text className="text-xs text-muted-foreground">
-            {dayjs(request.startedAt).format("HH:mm:ss")} · {timeoutSeconds}s timeout
-          </Text>
-        </View>
-      </View>
-
-      <Text selectable className="font-mono text-[11px] leading-4 text-muted-foreground">
-        GET {request.path}
-      </Text>
-
-      <View className="border-t border-border pt-3">
-        <Text
-          className={`text-xs ${request.state === "error" ? "text-destructive" : "text-muted-foreground"}`}>
-          {pending
-            ? "Waiting for Coolify to respond…"
-            : `${request.statusCode ? `${request.statusCode} · ` : ""}${request.result ?? (success ? "Completed" : "Failed")}`}
-        </Text>
-      </View>
-    </Card>
+      ) : (
+        <NativeForm.Section title="Request Details" footer="Up to 20 recent requests.">
+          {[...requests].reverse().map((request) => {
+            const pending = request.state === "pending"
+            const success = request.state === "success"
+            return (
+              <NativeForm.Row
+                key={request.id}
+                icon={pending ? "queued" : success ? "healthy" : "failed"}
+                iconColor={
+                  pending ? statusColors.neutral : success ? statusColors.success : statusColors.danger
+                }
+                title={request.label}
+                value={requestDuration(request, now)}
+                subtitle={[
+                  `${dayjs(request.startedAt).format("HH:mm:ss")} · ${Math.round(request.timeoutMs / 1_000)}s timeout`,
+                  `GET ${request.path}`,
+                  pending
+                    ? "Waiting for Coolify to respond…"
+                    : `${request.statusCode ? `${request.statusCode} · ` : ""}${request.result ?? (success ? "Completed" : "Failed")}`,
+                ].join("\n")}
+              />
+            )
+          })}
+        </NativeForm.Section>
+      )}
+    </NativeForm.Sheet>
   )
 }

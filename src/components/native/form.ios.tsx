@@ -1,6 +1,7 @@
 import { NativeHost } from "@/components/native/host"
 import { NativeIcons, type NativeIconName } from "@/components/native/icons"
 import type {
+  FormHostedProps,
   FormButtonProps,
   FormEmptyProps,
   FormLoadingProps,
@@ -11,9 +12,11 @@ import type {
   FormSectionProps,
   FormSegmentedProps,
   FormSheetProps,
+  FormTextFieldProps,
   FormTimeProps,
   FormToggleProps,
 } from "@/components/native/form.types"
+import { RNHostView, TextInput } from "@expo/ui"
 import {
   BottomSheet,
   Button,
@@ -40,6 +43,7 @@ import {
   frame,
   labelsHidden,
   lineLimit,
+  textSelection,
   listRowBackground,
   listRowInsets,
   monospacedDigit,
@@ -50,7 +54,7 @@ import {
   tag,
   tint,
 } from "@expo/ui/swift-ui/modifiers"
-import { PlatformColor } from "react-native"
+import { PlatformColor, View } from "react-native"
 import type { SFSymbol } from "sf-symbols-typescript"
 
 export type * from "@/components/native/form.types"
@@ -117,7 +121,8 @@ function RowLabel({
   title,
   subtitle,
   subtitleLines,
-}: Pick<FormRowProps, "icon" | "iconColor" | "title" | "subtitle" | "subtitleLines">) {
+  copyable,
+}: Pick<FormRowProps, "icon" | "iconColor" | "title" | "subtitle" | "subtitleLines" | "copyable">) {
   const text = (
     <VStack alignment="leading" spacing={2}>
       <Text modifiers={[primary]}>{title}</Text>
@@ -127,6 +132,7 @@ function RowLabel({
             font({ textStyle: "subheadline" }),
             secondary,
             ...(subtitleLines ? [lineLimit(subtitleLines)] : []),
+            ...(copyable ? [textSelection(true)] : []),
           ]}>
           {subtitle}
         </Text>
@@ -334,6 +340,13 @@ function Loading({ title }: FormLoadingProps) {
 }
 
 /**
+ * inline text field row
+ */
+function TextFieldRow({ secure, onSubmit, ...props }: FormTextFieldProps) {
+  return <TextInput {...props} secureTextEntry={secure} onSubmitEditing={onSubmit} />
+}
+
+/**
  * tinted action row
  */
 function ButtonRow({ icon, title, onPress, role = "default", disabled }: FormButtonProps) {
@@ -348,6 +361,17 @@ function ButtonRow({ icon, title, onPress, role = "default", disabled }: FormBut
   )
 }
 
+/**
+ * react native content hosted in a form row
+ */
+function HostedRow({ children, height }: FormHostedProps) {
+  return (
+    <RNHostView matchContents={{ vertical: true }}>
+      <View style={{ height, width: "100%", overflow: "hidden", borderRadius: 12 }}>{children}</View>
+    </RNHostView>
+  )
+}
+
 export const NativeForm = Object.assign(Form, {
   Sheet,
   Section,
@@ -355,7 +379,9 @@ export const NativeForm = Object.assign(Form, {
   Toggle: ToggleRow,
   Picker: PickerRow,
   Time: TimeRow,
+  TextField: TextFieldRow,
   Button: ButtonRow,
+  Hosted: HostedRow,
   Segmented,
   Progress: ProgressRow,
   Empty,

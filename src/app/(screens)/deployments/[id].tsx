@@ -1,11 +1,12 @@
-import { ActiveIndicator, DeploymentStatusIcon, StatusBadge } from "@/components/custom/deployments/status"
+import { STATUS_LABELS } from "@/components/custom/deployments/status"
+import { NativeForm } from "@/components/native/form"
+import { useStatusColors } from "@/components/native/host"
+import { DEPLOYMENT_STATUS_PRESENTATION } from "@/components/native/status"
+import { NativeMessage } from "@/components/native/message"
+import { NativeSheetHeader } from "@/components/native/sheet-header"
+import { useNativeSurfaces } from "@/components/native/surfaces"
 import { BottomSheet } from "@/components/ui/bottom-sheet"
-import { Button } from "@/components/ui/button"
-import { Card } from "@/components/ui/card"
-import { Icon } from "@/components/ui/icon"
-import MenuView from "@/components/ui/menu"
-import { Text } from "@/components/ui/text"
-import { deploymentDuration, shortCommit } from "@/lib/deployments/presentation"
+import { deploymentDuration, deploymentProgress, shortCommit } from "@/lib/deployments/presentation"
 import {
   cancelDeployment,
   deploymentErrorMessage,
@@ -17,13 +18,19 @@ import { useScreenOptions } from "@/lib/hooks/screen-options"
 import { useDeploymentStore } from "@/lib/stores/deployments"
 import { registerDeploymentBackgroundTask } from "@/lib/tasks/deployment-monitor"
 import type { Deployment } from "@/lib/types/deployment"
+import { upperFirstLetter } from "@/lib/utils"
 import dayjs from "dayjs"
 import { Stack, useLocalSearchParams } from "expo-router"
-import { Ellipsis, GitBranch, Server, TerminalSquare } from "lucide-react-native"
 import { useEffect, useRef, useState } from "react"
-import { Alert, ScrollView, View } from "react-native"
+import { Alert, Platform, ScrollView, StyleSheet, Text, View } from "react-native"
 
 type DeploymentAction = "cancel" | "redeploy" | "rollback"
+
+const PENDING_TITLES: Record<DeploymentAction, string> = {
+  cancel: "Cancelling…",
+  redeploy: "Redeploying…",
+  rollback: "Rolling Back…",
+}
 
 export default function DeploymentDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>()
@@ -33,6 +40,7 @@ export default function DeploymentDetailScreen() {
   const unwatchDeployment = useDeploymentStore((state) => state.unwatchDeployment)
   const { enableLocalNotifications } = useNotifications()
   const { options } = useScreenOptions()
+  const statusColors = useStatusColors()
   const [pendingAction, setPendingAction] = useState<DeploymentAction | null>(null)
   const [notificationBusy, setNotificationBusy] = useState(false)
   const [logsOpen, setLogsOpen] = useState(false)
@@ -133,204 +141,145 @@ export default function DeploymentDetailScreen() {
     )
   }
 
+  const screen = (
+    <Stack.Screen
+      options={options({
+        title: deployment?.resourceName ?? "Deployment",
+        headerBackButtonDisplayMode: "minimal",
+        headerTransparent: Platform.OS === "ios",
+      })}
+    />
+  )
+
+  if (!deployment) {
+    return (
+      <>
+        {screen}
+        <NativeForm>
+          <NativeForm.Empty
+            icon="deployments"
+            title="Deployment Not Found"
+            description="Refresh the Deployments screen and try again."
+          />
+        </NativeForm>
+      </>
+    )
+  }
+
+  const status = DEPLOYMENT_STATUS_PRESENTATION[deployment.status]
+  const statusColor = status.tone ? statusColors[status.tone] : undefined
+  const progress = active ? deploymentProgress(deployment) : null
+  const started = dayjs(deployment.createdAt)
+  const canRedeploy = Boolean(deployment.resourceUuid)
+  const canRollback = Boolean(deployment.resourceUuid && deployment.commit)
+
   return (
     <>
-      <Stack.Screen
-        options={options({
-          title: deployment?.resourceName ?? "Deployment",
-          headerBackButtonDisplayMode: "minimal",
-          headerRight: deployment
-            ? () => (
-                <DeploymentActionsMenu
-                  active={active}
-                  canRollback={Boolean(deployment.resourceUuid && deployment.commit)}
-                  canRedeploy={Boolean(deployment.resourceUuid)}
-                  notificationBusy={notificationBusy}
-                  pendingAction={pendingAction}
-                  watched={watched}
-                  onLogs={() => setLogsOpen(true)}
-                  onNotification={() => void toggleNotification()}
-                  onAction={confirmAction}
-                />
-              )
-            : undefined,
-        })}
-      />
+      {screen}
 
-      {!deployment ? (
-        <View className="flex-1 items-center justify-center gap-2 p-6">
-          <Text className="text-lg font-semibold">Deployment not found</Text>
-          <Text className="text-center text-muted-foreground">
-            Refresh the Deployments screen and try again.
-          </Text>
-        </View>
-      ) : (
-        <View className="flex-1 gap-5 bg-background p-4">
-          <DeploymentHeader deployment={deployment} />
-          <DeploymentMetadata deployment={deployment} />
-        </View>
-      )}
+      <NativeForm>
+        {/* summary */}
+        <NativeForm.Section>
+          <NativeForm.Row
+            icon={status.icon}
+            iconColor={statusColor}
+            title={deployment.resourceName}
+            subtitle={
+              [deployment.projectName, deployment.environmentName].filter(Boolean).join(" · ") ||
+              "Application deployment"
+            }
+            value={STATUS_LABELS[deployment.status]}
+            valueColor={statusColor}
+          />
+        </NativeForm.Section>
 
-      {deployment ? (
-        <DeploymentLogsSheet deployment={deployment} open={logsOpen} onClose={() => setLogsOpen(false)} />
-      ) : null}
+        {/* progress */}
+        {progress ? (
+          <NativeForm.Section title="Progress">
+            <NativeForm.Progress
+              title={progress.stage}
+              subtitle={`Running for ${deploymentDuration(deployment)}`}
+              value={progress.value}
+              label={`${Math.round(progress.value * 100)}%`}
+            />
+            <NativeForm.Toggle
+              icon="notify"
+              title="Notify When Finished"
+              value={watched}
+              disabled={notificationBusy}
+              onValueChange={() => void toggleNotification()}
+            />
+          </NativeForm.Section>
+        ) : null}
+
+        {/* details */}
+        <NativeForm.Section title="Details">
+          <NativeForm.Row icon="server" title="Server" value={deployment.serverName} />
+          <NativeForm.Row
+            icon="commit"
+            title="Commit"
+            subtitle={deployment.commitMessage ?? undefined}
+            subtitleLines={3}
+            value={shortCommit(deployment.commit)}
+          />
+          <NativeForm.Row
+            icon="trigger"
+            title="Trigger"
+            value={`${upperFirstLetter(deployment.trigger)}${deployment.isRollback ? " · Rollback" : ""}`}
+          />
+          <NativeForm.Row
+            icon="started"
+            title="Started"
+            subtitle={started.format("dddd, MMMM D, YYYY")}
+            value={started.format("HH:mm:ss")}
+          />
+          <NativeForm.Row icon="duration" title="Duration" value={deploymentDuration(deployment)} />
+          <NativeForm.Row icon="identifier" title="Deployment ID" subtitle={deployment.uuid} copyable />
+        </NativeForm.Section>
+
+        {/* actions */}
+        <NativeForm.Section
+          title="Actions"
+          footer={
+            !active && !canRollback
+              ? "Rolling back needs the resource and commit to be reported by Coolify."
+              : undefined
+          }>
+          <NativeForm.Button
+            icon="terminal"
+            title={active ? "View Live Logs" : "View Build Logs"}
+            onPress={() => setLogsOpen(true)}
+          />
+          {active ? (
+            <NativeForm.Button
+              icon="cancel"
+              title={pendingAction === "cancel" ? PENDING_TITLES.cancel : "Cancel Deployment"}
+              role="destructive"
+              disabled={pendingAction !== null}
+              onPress={() => confirmAction("cancel")}
+            />
+          ) : (
+            <>
+              <NativeForm.Button
+                icon="redeploy"
+                title={pendingAction === "redeploy" ? PENDING_TITLES.redeploy : "Redeploy"}
+                disabled={pendingAction !== null || !canRedeploy}
+                onPress={() => confirmAction("redeploy")}
+              />
+              <NativeForm.Button
+                icon="rollback"
+                title={pendingAction === "rollback" ? PENDING_TITLES.rollback : "Rollback to This Commit"}
+                role="destructive"
+                disabled={pendingAction !== null || !canRollback}
+                onPress={() => confirmAction("rollback")}
+              />
+            </>
+          )}
+        </NativeForm.Section>
+      </NativeForm>
+
+      <DeploymentLogsSheet deployment={deployment} open={logsOpen} onClose={() => setLogsOpen(false)} />
     </>
-  )
-}
-
-function DeploymentActionsMenu({
-  active,
-  canRollback,
-  canRedeploy,
-  notificationBusy,
-  pendingAction,
-  watched,
-  onLogs,
-  onNotification,
-  onAction,
-}: {
-  active: boolean
-  canRollback: boolean
-  canRedeploy: boolean
-  notificationBusy: boolean
-  pendingAction: DeploymentAction | null
-  watched: boolean
-  onLogs: () => void
-  onNotification: () => void
-  onAction: (action: DeploymentAction) => void
-}) {
-  const actions = [
-    { id: "logs", title: active ? "View live logs" : "View build logs" },
-    ...(active
-      ? [
-          {
-            id: "notification",
-            title: notificationBusy
-              ? "Setting notification…"
-              : watched
-                ? "Turn off notification"
-                : "Notify me when finished",
-            attributes: { disabled: notificationBusy },
-          },
-          {
-            id: "cancel",
-            title: pendingAction === "cancel" ? "Cancelling…" : "Cancel deployment",
-            attributes: { destructive: true, disabled: pendingAction !== null },
-          },
-        ]
-      : [
-          {
-            id: "redeploy",
-            title: pendingAction === "redeploy" ? "Redeploying…" : "Redeploy",
-            attributes: { disabled: pendingAction !== null || !canRedeploy },
-          },
-          {
-            id: "rollback",
-            title: pendingAction === "rollback" ? "Rolling back…" : "Rollback to this commit",
-            attributes: { destructive: true, disabled: pendingAction !== null || !canRollback },
-          },
-        ]),
-  ]
-
-  return (
-    <MenuView
-      actions={actions}
-      onPressAction={({ nativeEvent }) => {
-        if (nativeEvent.event === "logs") onLogs()
-        else if (nativeEvent.event === "notification") onNotification()
-        else if (["cancel", "redeploy", "rollback"].includes(nativeEvent.event)) {
-          onAction(nativeEvent.event as DeploymentAction)
-        }
-      }}>
-      <Button variant="ghost" size="icon" accessibilityLabel="Deployment actions">
-        <Icon as={Ellipsis} />
-      </Button>
-    </MenuView>
-  )
-}
-
-function DeploymentHeader({ deployment }: { deployment: Deployment }) {
-  return (
-    <Card className={`gap-4 p-5 ${deployment.status === "failed" ? "border-red-500/50 bg-red-500/5" : ""}`}>
-      <View className="flex-row items-start gap-3">
-        <View
-          className={`h-11 w-11 items-center justify-center rounded-full ${deployment.status === "failed" ? "bg-red-500/10" : "bg-muted"}`}>
-          <DeploymentStatusIcon status={deployment.status} size={23} />
-        </View>
-        <View className="min-w-0 flex-1 gap-1">
-          <Text numberOfLines={1} className="text-xl font-bold">
-            {deployment.resourceName}
-          </Text>
-          <Text numberOfLines={1} className="text-sm text-muted-foreground">
-            {[deployment.projectName, deployment.environmentName].filter(Boolean).join(" · ") ||
-              "Application deployment"}
-          </Text>
-        </View>
-        <StatusBadge status={deployment.status} />
-      </View>
-      <View className="flex-row border-t border-border pt-4">
-        <HeaderFact icon={Server} label="Server" value={deployment.serverName} />
-        <View className="w-hairline mx-3 bg-border" />
-        <HeaderFact icon={GitBranch} label="Commit" value={shortCommit(deployment.commit)} mono />
-        <View className="w-hairline mx-3 bg-border" />
-        <HeaderFact label="Duration" value={deploymentDuration(deployment)} />
-      </View>
-    </Card>
-  )
-}
-
-function HeaderFact({
-  icon,
-  label,
-  value,
-  mono = false,
-}: {
-  icon?: typeof Server
-  label: string
-  value: string
-  mono?: boolean
-}) {
-  return (
-    <View className="min-w-0 flex-1 gap-1">
-      <View className="flex-row items-center gap-1.5">
-        {icon ? <Icon as={icon} size={13} className="text-muted-foreground" /> : null}
-        <Text className="text-xs text-muted-foreground">{label}</Text>
-      </View>
-      <Text numberOfLines={1} className={`text-sm font-semibold ${mono ? "font-mono" : ""}`}>
-        {value}
-      </Text>
-    </View>
-  )
-}
-
-function DeploymentMetadata({ deployment }: { deployment: Deployment }) {
-  const rows = [
-    ["Commit", deployment.commit ?? "Not reported"],
-    ["Message", deployment.commitMessage ?? "Not reported"],
-    ["Trigger", deployment.trigger],
-    ["Started", dayjs(deployment.createdAt).format("MMM D, YYYY · HH:mm:ss")],
-    ["Deployment ID", deployment.uuid],
-  ]
-
-  return (
-    <View className="gap-3">
-      <Text className="px-1 text-xl font-bold">Details</Text>
-      <Card className="gap-0 overflow-hidden py-0">
-        {rows.map(([label, value], index) => (
-          <View
-            key={label}
-            className={`flex-row items-start gap-4 px-4 py-3 ${index ? "border-t border-border" : ""}`}>
-            <Text className="w-24 text-sm text-muted-foreground">{label}</Text>
-            <Text
-              selectable
-              numberOfLines={label === "Message" ? 2 : 1}
-              className={`min-w-0 flex-1 text-right text-sm font-medium ${label === "Commit" || label === "Deployment ID" ? "font-mono" : ""}`}>
-              {value}
-            </Text>
-          </View>
-        ))}
-      </Card>
-    </View>
   )
 }
 
@@ -344,6 +293,7 @@ function DeploymentLogsSheet({
   onClose: () => void
 }) {
   const logScrollRef = useRef<ScrollView>(null)
+  const surfaces = useNativeSurfaces()
   const active = ["queued", "running"].includes(deployment.status)
   const logLines = deployment.logs ? deployment.logs.split(/\r\n|\r|\n/) : []
   const lineCount = logLines.length
@@ -362,68 +312,80 @@ function DeploymentLogsSheet({
       onDismiss={onClose}
       enablePanDownToClose
       snapPoints={["85%"]}>
-      <View className="flex-1 gap-3 px-4 pb-5 pt-2">
-        <View className="flex-row items-center justify-between">
-          <View className="flex-row items-center gap-3">
-            <View className="h-9 w-9 items-center justify-center rounded-full bg-muted">
-              <Icon as={TerminalSquare} size={19} />
-            </View>
-            <View>
-              <Text className="text-lg font-bold">{active ? "Live logs" : "Build logs"}</Text>
-              <View className="flex-row items-center gap-2">
-                {active ? <ActiveIndicator size={12} /> : null}
-                <Text className="text-xs text-muted-foreground">
-                  {active
-                    ? "Streaming from Coolify"
-                    : `Saved ${dayjs(deployment.updatedAt).format("MMM D, HH:mm")}`}
-                </Text>
-              </View>
-            </View>
-          </View>
-          <Button variant="ghost" size="sm" accessibilityLabel="Close logs" onPress={onClose}>
-            <Text>Done</Text>
-          </Button>
-        </View>
+      <View style={{ flex: 1, gap: 12, paddingHorizontal: 16, paddingTop: 8, paddingBottom: 20 }}>
+        <NativeSheetHeader
+          title={active ? "Live Logs" : "Build Logs"}
+          subtitle={[
+            active ? "Streaming from Coolify" : `Saved ${dayjs(deployment.updatedAt).format("MMM D, HH:mm")}`,
+            deployment.resourceName,
+            `${lineCount} ${lineCount === 1 ? "line" : "lines"}`,
+          ].join(" · ")}
+          onDone={onClose}
+        />
 
-        <View className="flex-row items-center justify-between">
-          <Text numberOfLines={1} className="flex-1 text-xs text-muted-foreground">
-            {deployment.resourceName}
-          </Text>
-          <Text className="text-xs tabular-nums text-muted-foreground">
-            {lineCount} {lineCount === 1 ? "line" : "lines"}
-          </Text>
-        </View>
-
+        {/* log output stays react native, so it can follow the latest line and be selected */}
         {deployment.logs ? (
           <ScrollView
             ref={logScrollRef}
-            className="flex-1 rounded-xl border border-border bg-card"
-            contentContainerClassName="py-3"
+            style={{ flex: 1, borderRadius: 26, backgroundColor: surfaces.card }}
+            contentContainerStyle={{ paddingVertical: 12 }}
             showsVerticalScrollIndicator>
             {logLines.map((line, index) => (
-              <View key={`${index}-${line.slice(0, 16)}`} className="flex-row px-3 py-0.5">
-                <Text className="w-10 shrink-0 pr-3 text-right font-mono text-xs leading-5 text-muted-foreground">
+              <View
+                key={`${index}-${line.slice(0, 16)}`}
+                style={{ flexDirection: "row", paddingHorizontal: 12, paddingVertical: 2 }}>
+                <Text style={[styles.logLine, styles.lineNumber, { color: surfaces.secondaryText }]}>
                   {index + 1}
                 </Text>
-                <Text selectable className="min-w-0 flex-1 font-mono text-xs leading-5 text-foreground">
+                <Text selectable style={[styles.logLine, { flex: 1, minWidth: 0, color: surfaces.text }]}>
                   {line || " "}
                 </Text>
               </View>
             ))}
           </ScrollView>
         ) : (
-          <View className="flex-1 items-center justify-center gap-2 rounded-xl border border-border bg-card p-6">
-            <Icon as={TerminalSquare} size={26} className="text-muted-foreground" />
-            <Text className="text-center text-sm text-muted-foreground">
-              {!deployment.logsAvailable
-                ? `${active ? "Live deployment logs" : "Build logs"} require a Coolify API token with Read Sensitive or Root permission.`
-                : active
-                  ? "Waiting for Coolify to publish logs…"
-                  : "No deployment logs were retained."}
-            </Text>
+          <View
+            style={{
+              flex: 1,
+              justifyContent: "center",
+              padding: 24,
+              borderRadius: 26,
+              backgroundColor: surfaces.card,
+            }}>
+            <NativeMessage
+              icon="terminal"
+              title={
+                !deployment.logsAvailable
+                  ? "Logs Unavailable"
+                  : active
+                    ? "Waiting for Logs"
+                    : "No Logs Retained"
+              }
+              description={
+                !deployment.logsAvailable
+                  ? `${active ? "Live deployment logs" : "Build logs"} require a Coolify API token with Read Sensitive or Root permission.`
+                  : active
+                    ? "Waiting for Coolify to publish logs…"
+                    : "No deployment logs were retained."
+              }
+            />
           </View>
         )}
       </View>
     </BottomSheet>
   )
 }
+
+const styles = StyleSheet.create({
+  logLine: {
+    fontFamily: Platform.select({ ios: "Menlo", default: "monospace" }),
+    fontSize: 12,
+    lineHeight: 20,
+  },
+  lineNumber: {
+    width: 40,
+    flexShrink: 0,
+    paddingRight: 12,
+    textAlign: "right",
+  },
+})

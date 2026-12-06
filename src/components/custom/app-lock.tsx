@@ -1,6 +1,4 @@
-import { Button } from "@/components/ui/button";
-import { Icon } from "@/components/ui/icon";
-import { Text } from "@/components/ui/text";
+import { NativeMessage } from "@/components/native/message";
 import {
   isBiometricAuthenticationInFlight,
   useBiometrics,
@@ -8,7 +6,6 @@ import {
 import { useSettingsStore } from "@/lib/stores/settings";
 import { BlurView } from "expo-blur";
 import * as ScreenCapture from "expo-screen-capture";
-import { LockKeyhole } from "lucide-react-native";
 import {
   type PropsWithChildren,
   useCallback,
@@ -259,32 +256,20 @@ export function AppLock({ children }: PropsWithChildren) {
           )
         )}
         <View
-          className="items-center justify-center gap-5 px-8"
+          className="items-center justify-center px-8"
           style={styles.content}
         >
           {unlockFailed && AppState.currentState === "active" && (
-            <>
-              <View className="bg-muted h-16 w-16 items-center justify-center rounded-full">
-                <Icon
-                  as={LockKeyhole}
-                  className="text-muted-foreground"
-                  size={30}
-                />
-              </View>
-              <View className="items-center gap-1">
-                <Text variant="h4">Cooler is locked</Text>
-                <Text className="text-muted-foreground text-center">
-                  Authenticate to view your app contents.
-                </Text>
-              </View>
-              <Button
-                accessibilityLabel="Unlock Cooler"
-                disabled={authenticating}
-                onPress={() => void requestUnlock()}
-              >
-                <Text>{authenticating ? "Unlocking…" : "Unlock"}</Text>
-              </Button>
-            </>
+            <NativeMessage
+              icon="locked"
+              title="Cooler Is Locked"
+              description="Authenticate to view your app contents."
+              action={{
+                title: authenticating ? "Unlocking…" : "Unlock",
+                disabled: authenticating,
+                onPress: () => void requestUnlock(),
+              }}
+            />
           )}
         </View>
       </View>

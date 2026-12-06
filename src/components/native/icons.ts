@@ -1,4 +1,6 @@
 import { Icon } from "@expo/ui"
+import type { ImageSourcePropType } from "react-native"
+import type { SFSymbol } from "sf-symbols-typescript"
 
 /**
  * native icons, as sf symbols on ios and material symbols on android
@@ -86,6 +88,45 @@ export const NativeIcons = {
     ios: "line.3.horizontal.decrease.circle",
     android: import("@expo/material-symbols/filter_list.xml"),
   }),
+  refresh: Icon.select({ ios: "arrow.clockwise", android: import("@expo/material-symbols/refresh.xml") }),
+  edit: Icon.select({ ios: "pencil", android: import("@expo/material-symbols/edit.xml") }),
+  commit: Icon.select({ ios: "arrow.triangle.branch", android: import("@expo/material-symbols/commit.xml") }),
+  trigger: Icon.select({ ios: "bolt", android: import("@expo/material-symbols/bolt.xml") }),
+  duration: Icon.select({ ios: "timer", android: import("@expo/material-symbols/timer.xml") }),
+  started: Icon.select({ ios: "calendar", android: import("@expo/material-symbols/calendar_today.xml") }),
+  identifier: Icon.select({ ios: "number", android: import("@expo/material-symbols/tag.xml") }),
+  terminal: Icon.select({ ios: "terminal", android: import("@expo/material-symbols/terminal.xml") }),
+  redeploy: Icon.select({
+    ios: "arrow.clockwise.circle",
+    android: import("@expo/material-symbols/replay.xml"),
+  }),
+  rollback: Icon.select({
+    ios: "arrow.uturn.backward.circle",
+    android: import("@expo/material-symbols/history.xml"),
+  }),
+  play: Icon.select({ ios: "play.fill", android: import("@expo/material-symbols/play_arrow.xml") }),
+  stop: Icon.select({ ios: "stop.fill", android: import("@expo/material-symbols/stop.xml") }),
+  locked: Icon.select({ ios: "lock.fill", android: import("@expo/material-symbols/lock.xml") }),
+  cloud: Icon.select({ ios: "cloud", android: import("@expo/material-symbols/cloud.xml") }),
+  cloudLinked: Icon.select({
+    ios: "checkmark.icloud",
+    android: import("@expo/material-symbols/cloud_done.xml"),
+  }),
+  account: Icon.select({
+    ios: "person.crop.circle",
+    android: import("@expo/material-symbols/account_circle.xml"),
+  }),
+  scan: Icon.select({
+    ios: "qrcode.viewfinder",
+    android: import("@expo/material-symbols/qr_code_scanner.xml"),
+  }),
+  unpair: Icon.select({ ios: "xmark.circle", android: import("@expo/material-symbols/link_off.xml") }),
+  signOut: Icon.select({
+    ios: "rectangle.portrait.and.arrow.right",
+    android: import("@expo/material-symbols/logout.xml"),
+  }),
+  more: Icon.select({ ios: "ellipsis", android: import("@expo/material-symbols/more_vert.xml") }),
+  copy: Icon.select({ ios: "doc.on.doc", android: import("@expo/material-symbols/content_copy.xml") }),
   sort: Icon.select({ ios: "arrow.up.arrow.down", android: import("@expo/material-symbols/sort.xml") }),
   trash: Icon.select({ ios: "trash", android: import("@expo/material-symbols/delete_forever.xml") }),
   reset: Icon.select({
@@ -102,6 +143,8 @@ export const NativeIcons = {
   cancel: Icon.select({ ios: "stop.circle", android: import("@expo/material-symbols/block.xml") }),
   send: Icon.select({ ios: "paperplane", android: import("@expo/material-symbols/send.xml") }),
   key: Icon.select({ ios: "key", android: import("@expo/material-symbols/key.xml") }),
+  device: Icon.select({ ios: "iphone", android: import("@expo/material-symbols/mobile.xml") }),
+  bug: Icon.select({ ios: "ladybug", android: import("@expo/material-symbols/bug_report.xml") }),
   github: Icon.select({
     ios: "chevron.left.forwardslash.chevron.right",
     android: import("@expo/material-symbols/code.xml"),
@@ -109,3 +152,12 @@ export const NativeIcons = {
 } as const
 
 export type NativeIconName = keyof typeof NativeIcons
+
+/**
+ * icon for native header toolbar items
+ *
+ * @param name icon name
+ *
+ * @returns {SFSymbol | ImageSourcePropType} sf symbol on ios, image source on android
+ */
+export const toolbarIcon = (name: NativeIconName) => NativeIcons[name] as SFSymbol | ImageSourcePropType
