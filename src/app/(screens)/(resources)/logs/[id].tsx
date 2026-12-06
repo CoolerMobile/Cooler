@@ -1,11 +1,8 @@
 import { NativeForm } from "@/components/native/form"
 import { useStatusColors } from "@/components/native/host"
-import { NativeIcons } from "@/components/native/icons"
+import { toolbarIcon } from "@/components/native/icons"
 import { NativeStatusLine } from "@/components/native/status-line"
 import { useNativeSurfaces } from "@/components/native/surfaces"
-import { Button } from "@/components/ui/button"
-import { Icon } from "@/components/ui/icon"
-import { MenuView, type MenuAction } from "@/components/ui/menu"
 import { type ResourceLogRequestTrace, useCoolifyResourceLogs } from "@/lib/hooks/data/coolify-logs"
 import { useScreenOptions } from "@/lib/hooks/screen-options"
 import type { ResourceLogsRouteParams } from "@/lib/types/coolify"
@@ -13,7 +10,6 @@ import dayjs from "dayjs"
 import relativeTime from "dayjs/plugin/relativeTime"
 import { Stack, useIsFocused, useLocalSearchParams } from "expo-router"
 import { useHeaderHeight } from "expo-router/react-navigation"
-import { Ellipsis } from "lucide-react-native"
 import { useEffect, useRef, useState } from "react"
 import {
   ActivityIndicator,
@@ -147,22 +143,20 @@ export default function ResourceLogs() {
           title: "Logs",
           headerBackButtonDisplayMode: "minimal",
           headerTransparent: Platform.OS === "ios",
-          headerRight: () => (
-            <LogsMenu
-              sources={logs.map(({ source }) => source)}
-              selectedSource={selectedLog?.source}
-              loaded={logsUpdatedAt !== null}
-              canRefresh={!isRefreshing && !requestBlocked && !activeRequest}
-              onRefresh={() => void refresh()}
-              onSourceChange={(source) => {
-                followsLatestLogRef.current = true
-                setSelectedSource(source)
-              }}
-              onRequests={() => setRequestDetailsOpen(true)}
-              onInfo={() => setLogInfoOpen(true)}
-            />
-          ),
         })}
+      />
+      <LogsToolbar
+        sources={logs.map(({ source }) => source)}
+        selectedSource={selectedLog?.source}
+        loaded={logsUpdatedAt !== null}
+        canRefresh={!isRefreshing && !requestBlocked && !activeRequest}
+        onRefresh={() => void refresh()}
+        onSourceChange={(source) => {
+          followsLatestLogRef.current = true
+          setSelectedSource(source)
+        }}
+        onRequests={() => setRequestDetailsOpen(true)}
+        onInfo={() => setLogInfoOpen(true)}
       />
 
       <View
@@ -246,7 +240,7 @@ export default function ResourceLogs() {
 /**
  * native header menu for refreshing, switching sources and log details
  */
-function LogsMenu({
+function LogsToolbar({
   sources,
   selectedSource,
   loaded,
@@ -265,45 +259,30 @@ function LogsMenu({
   onRequests: () => void
   onInfo: () => void
 }) {
-  const actions: MenuAction[] = [
-    {
-      id: "refresh",
-      title: loaded ? "Refresh" : "Load Logs",
-      image: NativeIcons.refresh,
-      attributes: { disabled: !canRefresh },
-    },
-    ...(sources.length > 1
-      ? [
-          {
-            id: "source",
-            title: "Source",
-            image: NativeIcons.terminal,
-            subactions: sources.map<MenuAction>((source) => ({
-              id: `source:${source}`,
-              title: source,
-              state: source === selectedSource ? "on" : "off",
-            })),
-          },
-        ]
-      : []),
-    { id: "requests", title: "Request Details", image: NativeIcons.queued },
-    { id: "info", title: "How Logs Work", image: NativeIcons.info },
-  ]
-
   return (
-    <MenuView
-      actions={actions}
-      onPressAction={({ nativeEvent }) => {
-        const action = nativeEvent.event
-        if (action === "refresh") onRefresh()
-        else if (action === "requests") onRequests()
-        else if (action === "info") onInfo()
-        else if (action.startsWith("source:")) onSourceChange(action.slice("source:".length))
-      }}>
-      <Button variant="ghost" accessibilityLabel="Log options">
-        <Icon as={Ellipsis} />
-      </Button>
-    </MenuView>
+    <Stack.Toolbar placement="right">
+      <Stack.Toolbar.Menu icon={toolbarIcon("more")} accessibilityLabel="Log options">
+        <Stack.Toolbar.MenuAction icon={toolbarIcon("refresh")} disabled={!canRefresh} onPress={onRefresh}>
+          {loaded ? "Refresh" : "Load Logs"}
+        </Stack.Toolbar.MenuAction>
+        <Stack.Toolbar.Menu title="Source" icon={toolbarIcon("terminal")} hidden={sources.length < 2}>
+          {sources.map((source) => (
+            <Stack.Toolbar.MenuAction
+              key={source}
+              isOn={source === selectedSource}
+              onPress={() => onSourceChange(source)}>
+              {source}
+            </Stack.Toolbar.MenuAction>
+          ))}
+        </Stack.Toolbar.Menu>
+        <Stack.Toolbar.MenuAction icon={toolbarIcon("queued")} onPress={onRequests}>
+          Request Details
+        </Stack.Toolbar.MenuAction>
+        <Stack.Toolbar.MenuAction icon={toolbarIcon("info")} onPress={onInfo}>
+          How Logs Work
+        </Stack.Toolbar.MenuAction>
+      </Stack.Toolbar.Menu>
+    </Stack.Toolbar>
   )
 }
 
