@@ -83,7 +83,8 @@ bun release --bump-only
 ```
 
 Notes from `scripts/release.ts`:
-- iOS release → EAS **`production`** profile; nightly → **`nightly`** profile.
+- iOS release → EAS **`production`** profile; nightly → **`nightly`** profile. Nightlies also build the Android app bundle (`production` profile) and keep it on their GitHub release.
+- **Shipping a tested nightly.** A local store release (e.g. `just release-store`) first lists GitHub releases newer than the last stable one, on the current branch and with binaries for every platform being released, and asks whether to ship one or build anew. Shipping one skips the version bump and the builds: `scripts/resign-ios.ts` re-signs its ad hoc IPA for the App Store (same binary, the app's own entitlements plus `beta-reports-active`, signed with the keychain's distribution identity and an App Store profile per bundle id that asc creates when missing), and its `.aab` goes to Google Play unchanged. The stable tag points at the commit the binaries were built from, the What's New covers everything since the last stable release, and an (empty if need be) `chore: release vX.Y.Z` commit records the shipped notes.
 - `--eas` dispatches `.github/workflows/release.yml` (remote CI build) instead of building on this machine; without it the script builds with `eas build --local`. The remote workflow mirrors the full flow: **prepare** (bump + commit + push), **build** (EAS cloud), **submit** (TestFlight), **metadata** (push store listing + What's New — only when dispatched with `--push-metadata`), and **release** (GitHub release). `--eas … --push-metadata` forwards `push_metadata=true` to the workflow.
 - On submit it runs `eas submit --platform ios --path <artifact> --profile production --non-interactive`, i.e. straight to **TestFlight**.
 - It creates a git tag `vX.Y.Z` and a GitHub release with generated notes.

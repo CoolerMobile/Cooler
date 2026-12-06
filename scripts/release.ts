@@ -2,6 +2,7 @@ import { applyBump, commitsSince, releasable, resolveBump, type Bump } from "@da
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { ensureSynced } from "./preflight"
+import { pickRelease, prepareReleaseArtifacts, type ReusableRelease } from "./reuse-release"
 
 type Platform = "android" | "ios"
 
@@ -58,6 +59,11 @@ const usage = [
   "",
   "Every release and nightly, local or --eas, builds both platforms unless --android or",
   "--ios narrows it.",
+  "",
+  "A local store release first offers to ship an existing GitHub release (a tested",
+  "nightly) instead of building: its IPA is re-signed for the App Store and its app",
+  "bundle goes to Google Play as is, with no version bump. Only releases newer than the",
+  "last stable one, on this branch and with binaries for every platform are offered.",
   "",
   "Every build first checks that the working tree is clean and in step with origin,",
   "offering to push unpushed commits (or fast-forward a branch that is behind).",
@@ -255,10 +261,37 @@ const latestReleaseReference = () =>
   latestReleaseTag() ??
   (run("git", ["log", "HEAD", "--format=%H", "--grep=^chore: release ", "-n", "1"], true).trim() || undefined)
 
-const createReleaseNotes = () => {
-  const previousRelease = latestReleaseReference()
+/**
+ * finds the latest stable release tag reachable from a commit
+ *
+ * @param end commit to look back from
+ *
+ * @returns {string | undefined} tag
+ */
+const latestStableTag = (end = "HEAD") =>
+  run("git", ["tag", "--merged", end, "--list", "v[0-9]*", "--sort=-creatordate"], true)
+    .split("\n")
+    .find((tag) => versionPattern.test(tag.slice(1)))
 
-  const revisionRange = previousRelease ? `${previousRelease}..HEAD` : "HEAD"
+/**
+ * finds the last stable release commit, which carries the what's new that
+ * release shipped
+ *
+ * @returns {string | undefined} commit
+ */
+const lastStoreReleaseCommit = () =>
+  run("git", ["log", "HEAD", "--format=%H", "--grep=^chore: release v[0-9]", "-n", "1"], true).trim() || undefined
+
+/**
+ * lists the commits of a release as markdown
+ *
+ * @param previousRelease where the range starts, the last release by default
+ * @param end where the range ends
+ *
+ * @returns {string} release notes
+ */
+const createReleaseNotes = (previousRelease = latestReleaseReference(), end = "HEAD") => {
+  const revisionRange = previousRelease ? `${previousRelease}..${end}` : end
 
   const commits = run("git", ["log", revisionRange, "--format=%H%x09%h%x09%s%x09%an"], true)
     .trim()
@@ -482,7 +515,9 @@ const releaseNotesAt = (reference: string, locale: string): string => {
 // release's notes; otherwise drafts them from commits. No em-dashes.
 // Returns whether store.config.json was modified (so the --eas path can commit it).
 // Aborts the whole run (exit 0) if the notes are not approved.
-const reviewWhatsNew = (): { wroteStoreConfig: boolean } => {
+// store users never saw nightlies, so the notes cover everything since the last
+// stable release, up to `end` (the shipped commit when reusing a release).
+const reviewWhatsNew = (end = "HEAD"): { wroteStoreConfig: boolean } => {
   const storeConfigPath = join(root, "store.config.json")
 
   let originalStoreConfig = ""
@@ -513,16 +548,18 @@ const reviewWhatsNew = (): { wroteStoreConfig: boolean } => {
   let source: string
   let wroteStoreConfig = false
 
-  const reference = latestReleaseReference()
+  const reference = latestStableTag(end) ?? latestReleaseReference()
 
-  // notes left over from the previous release are stale, only reuse edited ones
-  const previous = reference ? releaseNotesAt(reference, primaryLocale) : ""
+  // notes left over from the previous release are stale, only reuse edited ones;
+  // the release commit carries what that release shipped
+  const previousRelease = lastStoreReleaseCommit() ?? reference
+  const previous = previousRelease ? releaseNotesAt(previousRelease, primaryLocale) : ""
 
   if (existing && existing !== previous) {
     notes = stripDashes(existing)
     source = `existing store.config.json (${primaryLocale})`
   } else {
-    const range = reference ? `${reference}..HEAD` : "HEAD"
+    const range = reference ? `${reference}..${end}` : end
     const script = join(root, ".claude", "skills", "app-store-submit", "whats-new.sh")
     notes = stripDashes(run("bash", [script, "--notes", range], true).trim()) || "Bug fixes and improvements."
     for (const locale of locales) info[locale] = { ...info[locale], releaseNotes: notes }
@@ -666,41 +703,19 @@ if (useEas) {
   process.exit(0)
 }
 
-// Local build path: review the What's New before building. (The --eas path above
-// already reviewed and committed it before dispatching to CI.)
-// every store submission carries the notes, so they are always reviewed first
+// a store release can ship a tested github release (a nightly) as is instead
+// of rebuilding it; this asks before anything is reviewed or bumped
+const reused = submit ? pickRelease(platforms) : undefined
+
+// Local path: review the What's New first. (The --eas path above already
+// reviewed and committed it before dispatching to CI.) every store submission
+// carries the notes, so they are always reviewed first; a reused release only
+// ships the commits up to the one it was built from
 if (submit) {
-  reviewWhatsNew()
+  reviewWhatsNew(reused?.commit)
 }
-
-const releaseNotes = createReleaseNotes()
-
-const { version, description: releaseDescription, originalFiles } = await prepareVersion()
 
 const artifactDirectory = join(root, "artifacts")
-
-const artifacts = platforms.map((platform) => ({
-  platform,
-  buildProfile: platform === "ios" ? (nightly ? "nightly" : "production") : channel,
-  output: join(
-    artifactDirectory,
-    `Cooler-${channel}-${version}-${platform}.${platform === "ios" ? "ipa" : "apk"}`
-  ),
-}))
-
-// google play only takes app bundles, so a store submission also builds one
-// next to the installable apk that goes on the github release; a nightly builds
-// one too, so a store release can later ship the tested nightly as is
-if ((submit || nightly) && platforms.includes("android")) {
-  artifacts.push({
-    platform: "android",
-    buildProfile: "production",
-    output: join(artifactDirectory, `Cooler-${channel}-${version}-android.aab`),
-  })
-}
-
-// stable releases keep installable files only, nightlies also carry the bundle
-const releaseArtifacts = artifacts.filter(({ output }) => nightly || !output.endsWith(".aab"))
 
 const releaseNotesPath = join(artifactDirectory, "release-notes.md")
 
@@ -708,89 +723,188 @@ mkdirSync(artifactDirectory, {
   recursive: true,
 })
 
-try {
-  run("bun", ["scripts/licenses.ts"])
-
-  for (const { platform, buildProfile, output } of artifacts) {
-    let succeeded = false
-
-    for (let attempt = 1; attempt <= 2; attempt += 1) {
-      rmSync(output, {
-        force: true,
-      })
-
-      console.log(`Starting local ${platform} build with profile "${buildProfile}" (attempt ${attempt}/2).`)
-
-      const result = Bun.spawnSync(
-        [
-          "bunx",
-          "eas-cli@latest",
-          "build",
-          "--local",
-          "--platform",
-          platform,
-          "--profile",
-          buildProfile,
-          "--non-interactive",
-          "--output",
-          output,
-        ],
-        {
-          cwd: root,
-          stdout: "inherit",
-          stderr: "inherit",
-        }
-      )
-
-      if (result.success) {
-        succeeded = true
-        break
-      }
-
-      if (attempt === 1) {
-        console.error(`Local ${platform} build failed; retrying once.`)
-      }
-    }
-
-    if (!succeeded) {
-      fail(`Local ${platform} build failed twice; stopping without further retries.`)
-    }
-  }
-} catch (error) {
-  restoreVersionFiles(originalFiles)
-
-  throw error
+type Artifact = {
+  platform: Platform
+  output: string
 }
 
-run("git", ["add", ...versionedFiles, "store.config.json"])
+/**
+ * ships an existing github release: its binaries become the stable release's,
+ * tagged at the commit they were built from, with no version bump
+ *
+ * @param release release to ship
+ *
+ * @returns {{ version: string, artifacts: Artifact[] }} shipped version and artifacts
+ */
+const shipRelease = (release: ReusableRelease): { version: string; artifacts: Artifact[] } => {
+  const { version } = release
+  const artifacts = prepareReleaseArtifacts(release, platforms, artifactDirectory)
 
-run("git", ["commit", "-m", `chore: release ${nightly ? "nightly " : ""}v${version}`])
+  // the app store listing tracks the shipped version
+  try {
+    const storeConfig = JSON.parse(readFileSync(storeConfigPath, "utf8")) as StoreConfig
 
-run("git", ["push", "origin", branch])
+    if (storeConfig.apple && storeConfig.apple.version !== version) {
+      storeConfig.apple.version = version
+      writeFileSync(storeConfigPath, `${JSON.stringify(storeConfig, null, 2)}\n`)
+    }
+  } catch {
+    // store.config.json is optional; skip the version when it is absent
+  }
 
-const releaseCommit = run("git", ["rev-parse", "HEAD"], true).trim()
+  // committed even when nothing changed, it marks the what's new this release shipped
+  run("git", ["add", "store.config.json"])
 
-const tag = nightly ? `nightly-v${version}` : `v${version}`
+  run("git", ["commit", "--allow-empty", "-m", `chore: release v${version}`])
 
-const title = nightly ? `Cooler (Nightly) v${version}` : `Cooler v${version}`
+  run("git", ["push", "origin", branch])
 
-writeFileSync(releaseNotesPath, `${releaseNotes}\nBuilt from commit \`${releaseCommit}\`.\n`)
+  const title = `Cooler v${version}`
 
-run("gh", [
-  "release",
-  "create",
-  tag,
-  ...releaseArtifacts.map(({ output }) => output),
-  "--target",
-  releaseCommit,
-  "--title",
-  title,
-  "--notes-file",
-  releaseNotesPath,
-  ...(nightly ? ["--prerelease"] : ["--latest"]),
-])
+  const notes = createReleaseNotes(latestStableTag(release.commit), release.commit)
 
-console.log(`${title} built and published from ${branch} (${releaseDescription}).`)
+  writeFileSync(releaseNotesPath, `${notes}\nBuilt from commit \`${release.commit}\`, shipped from ${release.tag}.\n`)
+
+  run("gh", [
+    "release",
+    "create",
+    `v${version}`,
+    ...artifacts.filter(({ output }) => !output.endsWith(".aab")).map(({ output }) => output),
+    "--target",
+    release.commit,
+    "--title",
+    title,
+    "--notes-file",
+    releaseNotesPath,
+    "--latest",
+  ])
+
+  console.log(`${title} published from ${release.tag} without rebuilding.`)
+
+  return { version, artifacts }
+}
+
+/**
+ * bumps the version, builds every artifact locally and publishes the release
+ *
+ * @returns {Promise<{ version: string, artifacts: Artifact[] }>} built version and artifacts
+ */
+const buildRelease = async (): Promise<{ version: string; artifacts: Artifact[] }> => {
+  const releaseNotes = createReleaseNotes()
+
+  const { version, description: releaseDescription, originalFiles } = await prepareVersion()
+
+  const artifacts = platforms.map((platform) => ({
+    platform,
+    buildProfile: platform === "ios" ? (nightly ? "nightly" : "production") : channel,
+    output: join(
+      artifactDirectory,
+      `Cooler-${channel}-${version}-${platform}.${platform === "ios" ? "ipa" : "apk"}`
+    ),
+  }))
+
+  // google play only takes app bundles, so a store submission also builds one
+  // next to the installable apk that goes on the github release; a nightly builds
+  // one too, so a store release can later ship the tested nightly as is
+  if ((submit || nightly) && platforms.includes("android")) {
+    artifacts.push({
+      platform: "android",
+      buildProfile: "production",
+      output: join(artifactDirectory, `Cooler-${channel}-${version}-android.aab`),
+    })
+  }
+
+  // stable releases keep installable files only, nightlies also carry the bundle
+  const releaseArtifacts = artifacts.filter(({ output }) => nightly || !output.endsWith(".aab"))
+
+  try {
+    run("bun", ["scripts/licenses.ts"])
+
+    for (const { platform, buildProfile, output } of artifacts) {
+      let succeeded = false
+
+      for (let attempt = 1; attempt <= 2; attempt += 1) {
+        rmSync(output, {
+          force: true,
+        })
+
+        console.log(`Starting local ${platform} build with profile "${buildProfile}" (attempt ${attempt}/2).`)
+
+        const result = Bun.spawnSync(
+          [
+            "bunx",
+            "eas-cli@latest",
+            "build",
+            "--local",
+            "--platform",
+            platform,
+            "--profile",
+            buildProfile,
+            "--non-interactive",
+            "--output",
+            output,
+          ],
+          {
+            cwd: root,
+            stdout: "inherit",
+            stderr: "inherit",
+          }
+        )
+
+        if (result.success) {
+          succeeded = true
+          break
+        }
+
+        if (attempt === 1) {
+          console.error(`Local ${platform} build failed; retrying once.`)
+        }
+      }
+
+      if (!succeeded) {
+        fail(`Local ${platform} build failed twice; stopping without further retries.`)
+      }
+    }
+  } catch (error) {
+    restoreVersionFiles(originalFiles)
+
+    throw error
+  }
+
+  run("git", ["add", ...versionedFiles, "store.config.json"])
+
+  run("git", ["commit", "-m", `chore: release ${nightly ? "nightly " : ""}v${version}`])
+
+  run("git", ["push", "origin", branch])
+
+  const releaseCommit = run("git", ["rev-parse", "HEAD"], true).trim()
+
+  const tag = nightly ? `nightly-v${version}` : `v${version}`
+
+  const title = nightly ? `Cooler (Nightly) v${version}` : `Cooler v${version}`
+
+  writeFileSync(releaseNotesPath, `${releaseNotes}\nBuilt from commit \`${releaseCommit}\`.\n`)
+
+  run("gh", [
+    "release",
+    "create",
+    tag,
+    ...releaseArtifacts.map(({ output }) => output),
+    "--target",
+    releaseCommit,
+    "--title",
+    title,
+    "--notes-file",
+    releaseNotesPath,
+    ...(nightly ? ["--prerelease"] : ["--latest"]),
+  ])
+
+  console.log(`${title} built and published from ${branch} (${releaseDescription}).`)
+
+  return { version, artifacts }
+}
+
+const { version, artifacts } = reused ? shipRelease(reused) : await buildRelease()
 
 for (const { output } of artifacts) console.log(`Artifact: ${output}`)
 
