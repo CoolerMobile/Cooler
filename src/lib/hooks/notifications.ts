@@ -1,8 +1,9 @@
 import Constants from "expo-constants"
 import * as Device from "expo-device"
 import * as Notifications from "expo-notifications"
-import { Platform } from "react-native"
+import { AppState, Platform } from "react-native"
 import { readBridgeEventPush } from "@/lib/cooler-cloud/push"
+import { canPresentInApp, presentInApp } from "@/lib/notifications/foreground"
 import {
   markNotificationDelivery,
   prepareNotificationStorageForBackground,
@@ -107,6 +108,9 @@ Notifications.setNotificationHandler({
     // while a placeholder it could not replace is still filled in by that sync
     const requestId = bridgePush && content.data?.presented === true ? bridgePush.eventId : identifier
 
+    // archive id, so a tapped in-app toast can open its details
+    let archiveId: number | undefined
+
     try {
       // persist before presentation so an unsaved
       // notification can never be shown to the user
@@ -116,11 +120,12 @@ Notifications.setNotificationHandler({
         // The local notification was archived before it was scheduled. Do not
         // make foreground presentation wait on another Keychain round-trip;
         // Expo discards notifications whose handler exceeds three seconds.
+        archiveId = storedLocalId
         void markNotificationDelivery(storedLocalId, dropNotification ? "dropped" : "received").catch(
           (error) => console.error("[notifications] delivery archive update failed:", error)
         )
       } else {
-        await saveNotification({
+        archiveId = await saveNotification({
           requestId,
           title: content.title ?? undefined,
           body: content.body ?? undefined,
@@ -139,6 +144,26 @@ Notifications.setNotificationHandler({
         shouldSetBadge: false,
         shouldShowBanner: false,
         shouldShowList: false,
+      }
+    }
+
+    // while the app is open the notification is shown as an in-app toast
+    // instead of a system banner
+    if (!dropNotification && AppState.currentState === "active" && canPresentInApp()) {
+      const presented = presentInApp({
+        id: archiveId,
+        title: content.title ?? undefined,
+        body: content.body ?? undefined,
+        data: content.data,
+      })
+
+      if (presented) {
+        return {
+          shouldPlaySound: false,
+          shouldSetBadge: false,
+          shouldShowBanner: false,
+          shouldShowList: false,
+        }
       }
     }
 
