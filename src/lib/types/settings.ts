@@ -11,6 +11,7 @@ export type Settings = {
   backupAlerts: boolean;
   scheduledTaskAlerts: boolean;
   serverAlerts: boolean;
+  listInAppNotifications: boolean;
   quietFrom: Date;
   quietTo: Date;
 };

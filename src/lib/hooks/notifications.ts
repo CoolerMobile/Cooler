@@ -148,7 +148,7 @@ Notifications.setNotificationHandler({
     }
 
     // while the app is open the notification is shown as an in-app toast
-    // instead of a system banner
+    // instead of a system banner, the system list copy is opt-in
     if (!dropNotification && AppState.currentState === "active" && canPresentInApp()) {
       const presented = presentInApp({
         id: archiveId,
@@ -162,7 +162,7 @@ Notifications.setNotificationHandler({
           shouldPlaySound: false,
           shouldSetBadge: false,
           shouldShowBanner: false,
-          shouldShowList: false,
+          shouldShowList: useSettingsStore.getState().settings.listInAppNotifications,
         }
       }
     }
