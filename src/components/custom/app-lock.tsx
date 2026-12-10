@@ -7,13 +7,27 @@ import { useSettingsStore } from "@/lib/stores/settings";
 import { BlurView } from "expo-blur";
 import * as ScreenCapture from "expo-screen-capture";
 import {
+  createContext,
   type PropsWithChildren,
   useCallback,
+  useContext,
   useEffect,
   useRef,
   useState,
 } from "react";
 import { AppState, Platform, StyleSheet, View } from "react-native";
+
+const AppLockContext = createContext(false);
+
+/**
+ * whether the app lock cover is currently shown
+ *
+ * native layers such as sheets and toasts sit above the cover,
+ * so they have to hide themselves while this is true
+ *
+ * @returns {boolean} true while app content is covered
+ */
+export const useAppLocked = () => useContext(AppLockContext);
 
 /**
  * keeps app content covered whenever app lock is enabled
@@ -233,7 +247,9 @@ export function AppLock({ children }: PropsWithChildren) {
         }
         style={styles.root}
       >
-        {children}
+        <AppLockContext.Provider value={showCover}>
+          {children}
+        </AppLockContext.Provider>
       </View>
 
       <View

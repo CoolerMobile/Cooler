@@ -1,3 +1,4 @@
+import { useAppLocked } from "@/components/custom/app-lock"
 import ExpoBottomSheet, { BottomSheetTextInput, type BottomSheetProps } from "@expo/ui/community/bottom-sheet"
 import { Platform, StyleSheet, useWindowDimensions, View } from "react-native"
 import { useSafeAreaInsets } from "react-native-safe-area-context"
@@ -22,10 +23,31 @@ function resolveSnapPoint(snapPoint: string | number | undefined, windowHeight: 
  * sheets their requested height. Material 3 only exposes partial (~50%) and
  * expanded states, so @expo/ui otherwise maps a single snap point to full
  * height regardless of its value.
+ *
+ * Sheets are presented above the app lock cover, so they hide while the app
+ * is locked and come back once it unlocks.
  */
-export function BottomSheet({ children, index = 0, snapPoints, ...props }: BottomSheetProps) {
+export function BottomSheet({
+  children,
+  index: requestedIndex = 0,
+  snapPoints,
+  onChange,
+  onClose,
+  onDismiss,
+  ...rest
+}: BottomSheetProps) {
   const { height: windowHeight } = useWindowDimensions()
   const insets = useSafeAreaInsets()
+  const locked = useAppLocked()
+
+  // hiding for the lock is not a dismissal, the sheet stays open underneath
+  const index = locked ? -1 : requestedIndex
+  const props: Omit<BottomSheetProps, "children" | "index" | "snapPoints"> = {
+    ...rest,
+    onChange: locked ? undefined : onChange,
+    onClose: locked ? undefined : onClose,
+    onDismiss: locked ? undefined : onDismiss,
+  }
 
   // match the native iOS detent, which measures the fraction from below the
   // top safe area rather than the full edge-to-edge window android reports

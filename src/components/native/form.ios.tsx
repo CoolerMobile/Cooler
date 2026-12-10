@@ -1,3 +1,4 @@
+import { useAppLocked } from "@/components/custom/app-lock"
 import { NativeHost } from "@/components/native/host"
 import { NativeIcons, type NativeIconName } from "@/components/native/icons"
 import type {
@@ -83,14 +84,20 @@ function Form({ children, onRefresh }: FormProps) {
 
 /**
  * native sheet with a form as its content
+ *
+ * sheets are presented above the app lock cover, so they hide while the app
+ * is locked and come back once it unlocks
  */
 function Sheet({ children, open, onDismiss, fraction = 0.5 }: FormSheetProps) {
+  const locked = useAppLocked()
+
   return (
     <NativeHost style={{ position: "absolute" }} pointerEvents="none">
       <BottomSheet
-        isPresented={open}
+        isPresented={open && !locked}
         onIsPresentedChange={(presented) => {
-          if (!presented) onDismiss()
+          // hiding for the lock is not a dismissal, the sheet stays open underneath
+          if (!presented && !locked) onDismiss()
         }}
         fitToContents={false}>
         <Group modifiers={[presentationDetents([{ fraction }]), presentationDragIndicator("visible")]}>
