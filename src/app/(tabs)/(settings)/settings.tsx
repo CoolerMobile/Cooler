@@ -162,7 +162,9 @@ export default function SettingsScreen() {
         </NativeForm.Section>
 
         {/* notifications */}
-        <NativeForm.Section title="Notifications">
+        <NativeForm.Section
+          title="Notifications"
+          footer="While Cooler is open, notifications appear inside the app instead of as a system banner.">
           <NativeForm.Row
             icon="alerts"
             title="Alert Rules"
@@ -174,6 +176,16 @@ export default function SettingsScreen() {
             title="Quiet Hours"
             subtitle="When you shouldn't be notified"
             onPress={() => setQuietOpen(true)}
+          />
+          <NativeForm.Toggle
+            icon="delivery"
+            title="Keep In-App Alerts"
+            subtitle="Also add them to the system list"
+            value={settings.listInAppNotifications}
+            disabled={!hasHydrated}
+            onValueChange={(checked) => {
+              if (hasHydrated) setSetting("listInAppNotifications", checked)
+            }}
           />
         </NativeForm.Section>
 

@@ -18,6 +18,7 @@ export const DEFAULT_SETTINGS: Settings = {
   backupAlerts: true,
   scheduledTaskAlerts: true,
   serverAlerts: true,
+  listInAppNotifications: false,
   quietFrom: new Date(),
   quietTo: new Date(),
 };

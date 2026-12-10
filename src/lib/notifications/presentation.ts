@@ -45,7 +45,9 @@ export const DELIVERY_LABELS: Record<StoredNotification["delivery"], string> = {
  *
  * @returns {BridgeEventSeverity} severity
  */
-export const notificationSeverity = (notification: StoredNotification): BridgeEventSeverity => {
+export const notificationSeverity = (
+  notification: Pick<StoredNotification, "data" | "title" | "body">
+): BridgeEventSeverity => {
   const data = notification.data ?? {}
 
   if (SEVERITIES.includes(data.severity as BridgeEventSeverity)) return data.severity as BridgeEventSeverity

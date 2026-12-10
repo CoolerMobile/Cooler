@@ -6,6 +6,7 @@ import { GestureHandlerRootView } from "react-native-gesture-handler"
 import { StatusBar } from "react-native"
 import { FlipPrivacyProvider } from "@/lib/hooks/security/flip-privacy"
 import { AppLock } from "@/components/custom/app-lock"
+import { NotificationToaster } from "@/components/custom/notification-toaster"
 import { useCoolifyMonitor } from "@/lib/hooks/data/coolify"
 import { useDeploymentMonitor } from "@/lib/hooks/data/deployments"
 import { useDeploymentBackgroundTask } from "@/lib/tasks/deployment-monitor"
@@ -64,6 +65,7 @@ function RootNavigator() {
         }}>
         <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
       </Stack>
+      <NotificationToaster />
     </>
   )
 }

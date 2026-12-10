@@ -12,6 +12,7 @@ const settings = (overrides: Partial<Settings> = {}): Settings => ({
   backupAlerts: false,
   scheduledTaskAlerts: true,
   serverAlerts: true,
+  listInAppNotifications: false,
   quietFrom: at(22),
   quietTo: at(7, 30),
   ...overrides,
