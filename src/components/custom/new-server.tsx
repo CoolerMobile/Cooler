@@ -25,6 +25,9 @@ export const NewServerSheet = ({ open, onOpenChange, server }: Props) => {
   const isEditing = Boolean(server)
 
   // the fields are uncontrolled, so each presentation gets fresh ones
+  //
+  // they are seeded from the draft, so fields remounted mid edit, such as
+  // after the sheet hid for the app lock, still show what will be validated
   const [formKey, setFormKey] = useState(0)
 
   const { validate, create, update } = useServer()
@@ -187,7 +190,7 @@ export const NewServerSheet = ({ open, onOpenChange, server }: Props) => {
           }>
           <NativeForm.TextField
             placeholder="Nickname, such as Production"
-            defaultValue={server?.nickname}
+            defaultValue={newServerNickValue}
             autoCapitalize="words"
             autoCorrect={false}
             returnKeyType="next"
@@ -195,7 +198,7 @@ export const NewServerSheet = ({ open, onOpenChange, server }: Props) => {
           />
           <NativeForm.TextField
             placeholder="Server address, such as server.example.com"
-            defaultValue={server?.endpoint}
+            defaultValue={newServerAddressValue}
             autoCapitalize="none"
             autoCorrect={false}
             keyboardType="url"
@@ -204,7 +207,7 @@ export const NewServerSheet = ({ open, onOpenChange, server }: Props) => {
           />
           <NativeForm.TextField
             placeholder="API key"
-            defaultValue={server?.token}
+            defaultValue={newServerApiKeyValue}
             autoCapitalize="none"
             autoCorrect={false}
             secure
