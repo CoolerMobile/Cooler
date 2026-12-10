@@ -39,18 +39,19 @@ export const canPresentInApp = () => listeners.size > 0
  *
  * @param notification notification to present
  *
- * @returns {boolean} true when it reached at least one presenter
+ * @returns {boolean} true when at least one presenter showed it, so the system banner can be skipped
  */
 export const presentInApp = (notification: ForegroundNotification) => {
-  if (listeners.size === 0) return false
+  let presented = false
 
   for (const listener of listeners) {
     try {
       listener(notification)
+      presented = true
     } catch (error) {
       console.error("[notifications] in-app presenter failed:", error)
     }
   }
 
-  return true
+  return presented
 }

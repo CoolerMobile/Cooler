@@ -40,4 +40,20 @@ describe("foreground notifications", () => {
 
     expect(received).toEqual([7])
   })
+
+  test("fall back to the system when every presenter throws", () => {
+    const failing = onForegroundNotification(() => {
+      throw new Error("boom")
+    })
+
+    const error = console.error
+    console.error = () => undefined
+    try {
+      expect(canPresentInApp()).toBe(true)
+      expect(presentInApp({ id: 8 })).toBe(false)
+    } finally {
+      console.error = error
+      failing()
+    }
+  })
 })
