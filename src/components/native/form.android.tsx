@@ -1,3 +1,4 @@
+import { useAppLocked } from "@/components/custom/app-lock"
 import { useAppTheme } from "@/components/custom/theme"
 import { NativeHost } from "@/components/native/host"
 import { NativeIcons, type NativeIconName } from "@/components/native/icons"
@@ -139,15 +140,20 @@ function FormContent({ children, onRefresh }: FormProps) {
  *
  * stays mounted until the hide animation finishes, and reopening during
  * that animation presents a fresh sheet
+ *
+ * sheets are drawn above the app lock cover, so they hide while the app
+ * is locked and come back once it unlocks
  */
 function Sheet({ children, open, onDismiss }: FormSheetProps) {
+  const locked = useAppLocked()
+  const visible = open && !locked
   const sheetRef = useRef<ModalBottomSheetRef>(null)
-  const [mounted, setMounted] = useState(open)
+  const [mounted, setMounted] = useState(visible)
   const [instance, setInstance] = useState(0)
   const hiding = useRef(false)
 
   useEffect(() => {
-    if (open) {
+    if (visible) {
       // a sheet still animating out cannot present again, so swap in a fresh one
       if (hiding.current) {
         hiding.current = false
@@ -170,7 +176,7 @@ function Sheet({ children, open, onDismiss }: FormSheetProps) {
     return () => {
       cancelled = true
     }
-  }, [open])
+  }, [visible])
 
   if (!mounted) return null
 
@@ -179,7 +185,10 @@ function Sheet({ children, open, onDismiss }: FormSheetProps) {
       <ModalBottomSheet
         key={instance}
         ref={sheetRef}
-        onDismissRequest={onDismiss}
+        onDismissRequest={() => {
+          // hiding for the lock is not a dismissal, the sheet stays open underneath
+          if (!locked) onDismiss()
+        }}
         showDragHandle
         skipPartiallyExpanded>
         <Column
