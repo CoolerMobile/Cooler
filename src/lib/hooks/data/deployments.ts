@@ -5,6 +5,7 @@ import {
   errorStatus,
   needsFastDeploymentPolling,
   nextDeploymentPollDelay,
+  settleDeploymentRequests,
   type DeploymentPollOutcome,
 } from "@/lib/deployments/polling"
 import type { ServerData } from "@/lib/hooks/servers/connection"
@@ -196,19 +197,21 @@ const loadServerDeployments = async (
     (resource) => resource.connectionId === server.id && resource.type === "application"
   )
 
-  const [activeResponse, ...historyResponses] = await Promise.all([
+  // history stays best effort but its errors still feed the poll backoff
+  const [activeResponse, historyResponses] = await settleDeploymentRequests<
+    unknown,
+    DeploymentHistoryResponse
+  >(
     deploymentRequest<unknown>(server, "deployments"),
-    ...connectionResources.map((resource) =>
+    connectionResources.map((resource) =>
       deploymentRequest<DeploymentHistoryResponse>(
         server,
         `deployments/applications/${encodeURIComponent(resource.uuid)}?skip=0&take=${HISTORY_TAKE}`
-      ).catch((error: unknown) => {
-        // history stays best effort but its errors still feed the poll backoff
-        failures.push(error)
-        return { deployments: [] }
-      })
+      )
     ),
-  ])
+    { deployments: [] },
+    failures
+  )
 
   const active = asDeploymentArray(activeResponse)
     .map((item) => normalizeDeployment(item, server, resourceForActiveDeployment(item, connectionResources)))

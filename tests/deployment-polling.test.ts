@@ -10,6 +10,7 @@ import {
   errorRetryAfterMs,
   needsFastDeploymentPolling,
   nextDeploymentPollDelay,
+  settleDeploymentRequests,
 } from "@/lib/deployments/polling"
 import type { Deployment, DeploymentStatus } from "@/lib/types/deployment"
 
@@ -125,6 +126,64 @@ describe("deploymentPollBackoff", () => {
       failed: true,
       retryAfterMs: null,
     })
+  })
+})
+
+describe("settleDeploymentRequests", () => {
+  /** a promise settled by hand */
+  const deferred = <T>() => {
+    let resolve!: (value: T) => void
+    let reject!: (reason: unknown) => void
+    const promise = new Promise<T>((res, rej) => {
+      resolve = res
+      reject = rej
+    })
+    return { promise, resolve, reject }
+  }
+
+  test("a fast required failure still waits for a late rate limit", async () => {
+    const required = deferred<string>()
+    const history = deferred<string>()
+    const failures: unknown[] = []
+    let settled = false
+
+    const load = settleDeploymentRequests(required.promise, [history.promise], "fallback", failures)
+    const outcome = load.then(
+      () => null,
+      (error: unknown) => error
+    )
+    void outcome.then(() => {
+      settled = true
+    })
+
+    const serverError = httpError(500)
+    required.reject(serverError)
+    await Bun.sleep(0)
+    expect(settled).toBe(false)
+
+    history.reject(httpError(429, { "retry-after": "120" }))
+    expect(await outcome).toBe(serverError)
+    expect(failures).toHaveLength(1)
+
+    const errors = [...failures, serverError]
+    expect(deploymentPollBackoff({ errors, failedAll: true }, NOW)).toEqual({
+      failed: true,
+      retryAfterMs: 120_000,
+    })
+    expect(nextDeploymentPollDelay({ isUrgent: false, failureCount: 1, retryAfterMs: 120_000 })).toBe(120_000)
+  })
+
+  test("best effort failures fall back in order", async () => {
+    const failures: unknown[] = []
+    const result = await settleDeploymentRequests(
+      Promise.resolve("active"),
+      [Promise.resolve("a"), Promise.reject(httpError(404)), Promise.resolve("c")],
+      "fallback",
+      failures
+    )
+
+    expect(result).toEqual(["active", ["a", "fallback", "c"]])
+    expect(failures).toHaveLength(1)
   })
 })
 

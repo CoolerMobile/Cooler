@@ -101,6 +101,36 @@ export const errorRetryAfterMs = (error: unknown, now = Date.now()): number | nu
 }
 
 /**
+ * wait for a required request and its best effort companions to all settle
+ *
+ * best effort failures fall back and are collected so a late rate limit still
+ * reaches the poll outcome even when the required request failed first
+ *
+ * @param required request whose failure fails the whole load
+ * @param optional best effort requests
+ * @param fallback value used for a failed best effort request
+ * @param failures collects best effort errors
+ *
+ * @returns required value and best effort values in order
+ */
+export const settleDeploymentRequests = async <T, U>(
+  required: Promise<T>,
+  optional: Promise<U>[],
+  fallback: U,
+  failures: unknown[]
+): Promise<[T, U[]]> => {
+  const [requiredResult, ...optionalResults] = await Promise.allSettled([required, ...optional])
+  const values = optionalResults.map((result) => {
+    if (result.status === "fulfilled") return result.value as U
+    failures.push(result.reason)
+    return fallback
+  })
+
+  if (requiredResult.status === "rejected") throw requiredResult.reason
+  return [requiredResult.value as T, values]
+}
+
+/**
  * decide whether a poll should push the next one back
  *
  * rate limits always count, other errors only when every connection failed
