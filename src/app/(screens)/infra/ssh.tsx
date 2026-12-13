@@ -9,7 +9,7 @@ import { useKeyboardOverlap } from "@/lib/hooks/keyboard"
 import { useScreenOptions } from "@/lib/hooks/screen-options"
 import { useSshAccess } from "@/lib/hooks/servers/ssh"
 import { useSshShell } from "@/lib/hooks/servers/ssh-shell"
-import type { SshSettingsInput } from "@/lib/ssh/credentials"
+import type { SshCredentialInput, SshSettingsInput } from "@/lib/ssh/credentials"
 import { withModifiers } from "@/lib/ssh/terminal"
 import { isAppleDevice } from "@/lib/utils"
 import * as Clipboard from "expo-clipboard"
@@ -123,12 +123,18 @@ export default function ServerSSH() {
 
   const trustNewKey = async () => {
     if (!shell.error?.fingerprint) return
+    // the presented key's own type, a rebuilt server may have switched types
     const trusted = await access.trustHostKey({
       fingerprint: shell.error.fingerprint,
-      algorithm: access.credential?.hostKey?.algorithm ?? "unknown",
+      algorithm: shell.error.algorithm ?? "unknown",
     })
     if (trusted) void shell.connect()
   }
+
+  /** save a credential entered by hand, the shell connects once it is configured */
+  const setUpManually = async (
+    input: Omit<SshCredentialInput, "instanceId">
+  ): Promise<boolean> => (await access.save(input)) !== null
 
   // screen
   return (
@@ -238,15 +244,26 @@ export default function ServerSSH() {
           <Notice>
             <ActivityIndicator />
           </Notice>
+        ) : access.loadFailed ? (
+          <Notice
+            title="SSH Settings Unavailable"
+            description="Your saved SSH settings couldn't be read from this device's keychain.">
+            <Button title="Try Again" onPress={access.retryLoading} />
+          </Notice>
         ) : !access.isConfigured ? (
           <Notice
             title="Set Up SSH"
-            description="Import this server's address and SSH key from Coolify. This needs an API token with read:sensitive permission."
-            error={access.error?.message}>
+            description="Import this server's address and SSH key from Coolify, which needs an API token with read:sensitive permission, or enter them yourself."
+            error={connectionOpen ? undefined : access.error?.message}>
             <Button
               title={access.isBusy ? "Importing..." : "Import from Coolify"}
               disabled={access.isBusy}
               onPress={() => void access.importFromCoolify()}
+            />
+            <Button
+              title="Enter Manually"
+              disabled={access.isBusy}
+              onPress={() => setConnectionOpen(true)}
             />
           </Notice>
         ) : hostKeyChanged ? (
@@ -314,6 +331,7 @@ export default function ServerSSH() {
         busy={access.isBusy}
         error={access.error?.message}
         onSave={saveConnection}
+        onSetup={setUpManually}
         onRemove={confirmRemove}
       />
 

@@ -1,7 +1,9 @@
 import { NativeForm } from "@/components/native/form"
 import { useStatusColors } from "@/components/native/host"
-import type { SshSettingsInput } from "@/lib/ssh/credentials"
+import { cloudflareHostname } from "@/lib/ssh/address"
+import type { SshCredentialInput, SshSettingsInput } from "@/lib/ssh/credentials"
 import type { SshCredential } from "@/lib/types/ssh"
+import * as Clipboard from "expo-clipboard"
 import { useEffect, useState } from "react"
 
 type ProxyType = "none" | "cloudflare"
@@ -15,13 +17,17 @@ type ConnectionSheetProps = {
   error?: string
   /** saves the settings, resolves true when they were stored */
   onSave: (settings: SshSettingsInput) => Promise<boolean>
+  /** saves a new credential with its key, used while none is saved */
+  onSetup: (input: Omit<SshCredentialInput, "instanceId">) => Promise<boolean>
   onRemove: () => void
 }
 
 /**
  * how cooler reaches a server: address, user and an optional proxy
  *
- * a cloudflare proxy replaces `ProxyCommand cloudflared access ssh --hostname`
+ * a cloudflare proxy replaces `ProxyCommand cloudflared access ssh --hostname`.
+ * without a saved credential it sets one up, taking the private key from the
+ * clipboard, since a key spans lines a text field would join
  */
 export function ConnectionSheet({
   open,
@@ -30,9 +36,11 @@ export function ConnectionSheet({
   busy,
   error,
   onSave,
+  onSetup,
   onRemove,
 }: ConnectionSheetProps) {
   const statusColors = useStatusColors()
+  const isSetup = credential === null
 
   // fields are uncontrolled native inputs, these mirror what was typed
   const [host, setHost] = useState("")
@@ -42,23 +50,46 @@ export function ConnectionSheet({
   const [hostname, setHostname] = useState("")
   const [clientId, setClientId] = useState("")
   const [clientSecret, setClientSecret] = useState("")
+  const [privateKey, setPrivateKey] = useState("")
+  const [passphrase, setPassphrase] = useState("")
   const [validation, setValidation] = useState<string | null>(null)
   // remounts the uncontrolled fields once the saved values are loaded
   const [revision, setRevision] = useState(0)
 
-  // start from the saved settings every time the sheet opens
+  // start from the saved settings, or blank ones, every time the sheet opens
   useEffect(() => {
-    if (!open || !credential) return
-    setHost(credential.host)
-    setPort(String(credential.port))
-    setUsername(credential.username)
-    setProxyType(credential.proxy ? "cloudflare" : "none")
-    setHostname(credential.proxy?.hostname ?? "")
-    setClientId(credential.proxy?.clientId ?? "")
+    if (!open) return
+    setHost(credential?.host ?? "")
+    setPort(String(credential?.port ?? 22))
+    setUsername(credential?.username ?? "root")
+    setProxyType(credential?.proxy ? "cloudflare" : "none")
+    setHostname(credential?.proxy?.hostname ?? "")
+    setClientId(credential?.proxy?.clientId ?? "")
     setClientSecret("")
+    setPrivateKey("")
+    setPassphrase("")
     setValidation(null)
     setRevision((current) => current + 1)
   }, [credential, open])
+
+  // a saved token secret only carries over to the same tunnel and token id
+  const keepsSecret =
+    !!credential?.proxy?.hasClientSecret &&
+    cloudflareHostname(hostname) === credential.proxy.hostname &&
+    (clientId.trim() || null) === credential.proxy.clientId
+
+  /** take the private key from the clipboard */
+  const pasteKey = async () => {
+    const text = (await Clipboard.getStringAsync()).trim()
+    if (!text.includes("PRIVATE KEY")) {
+      setValidation(
+        "Copy the full private key, including its BEGIN and END lines, then try again."
+      )
+      return
+    }
+    setValidation(null)
+    setPrivateKey(text)
+  }
 
   const save = async () => {
     const parsedPort = Number(port.trim())
@@ -71,8 +102,13 @@ export function ConnectionSheet({
       return
     }
 
+    if (isSetup && !privateKey) {
+      setValidation("Paste the server's private key first.")
+      return
+    }
+
     setValidation(null)
-    const saved = await onSave({
+    const settings: SshSettingsInput = {
       host,
       port: parsedPort,
       username,
@@ -82,11 +118,14 @@ export function ConnectionSheet({
               type: "cloudflare",
               hostname,
               clientId,
-              // an empty field keeps the saved secret
+              // an empty field keeps the saved secret, only for the same tunnel and token
               clientSecret: clientSecret.trim() ? clientSecret : undefined,
             }
           : null,
-    })
+    }
+    const saved = isSetup
+      ? await onSetup({ ...settings, privateKey, passphrase: passphrase || null })
+      : await onSave(settings)
     if (saved) onDismiss()
   }
 
@@ -94,7 +133,7 @@ export function ConnectionSheet({
 
   return (
     <NativeForm.Sheet
-      title="Connection"
+      title={isSetup ? "Set Up SSH" : "Connection"}
       open={open}
       onDismiss={onDismiss}
       fraction={0.85}>
@@ -176,7 +215,7 @@ export function ConnectionSheet({
             <NativeForm.TextField
               key={`client-secret-${revision}`}
               placeholder={
-                credential?.proxy?.hasClientSecret
+                keepsSecret
                   ? "Service token secret, saved"
                   : "Service token secret, optional"
               }
@@ -191,6 +230,29 @@ export function ConnectionSheet({
         ) : null}
       </NativeForm.Section>
 
+      {isSetup ? (
+        <NativeForm.Section
+          title="Key"
+          footer="Copy the private key that can log in to this server, then paste it here. It's stored encrypted on this device.">
+          <NativeForm.Button
+            icon="key"
+            title={privateKey ? "Private Key Pasted" : "Paste Private Key"}
+            disabled={busy}
+            onPress={() => void pasteKey()}
+          />
+          <NativeForm.TextField
+            key={`passphrase-${revision}`}
+            placeholder="Key passphrase, optional"
+            defaultValue=""
+            autoCapitalize="none"
+            autoCorrect={false}
+            secure
+            returnKeyType="done"
+            onChangeText={setPassphrase}
+          />
+        </NativeForm.Section>
+      ) : null}
+
       <NativeForm.Section>
         {message ? (
           <NativeForm.Row
@@ -201,17 +263,19 @@ export function ConnectionSheet({
         ) : null}
         <NativeForm.Button
           icon="healthy"
-          title={busy ? "Saving..." : "Save and Reconnect"}
+          title={busy ? "Saving..." : isSetup ? "Save and Connect" : "Save and Reconnect"}
           disabled={busy}
           onPress={() => void save()}
         />
-        <NativeForm.Button
-          icon="trash"
-          title="Remove SSH Access"
-          role="destructive"
-          disabled={busy}
-          onPress={onRemove}
-        />
+        {isSetup ? null : (
+          <NativeForm.Button
+            icon="trash"
+            title="Remove SSH Access"
+            role="destructive"
+            disabled={busy}
+            onPress={onRemove}
+          />
+        )}
       </NativeForm.Section>
     </NativeForm.Sheet>
   )
