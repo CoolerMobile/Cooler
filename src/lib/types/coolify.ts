@@ -54,6 +54,52 @@ export type Instance = {
   isReachable: boolean
 }
 
+/** a server metric type collected by sentinel */
+export type ServerMetricType = "cpu" | "memory" | "disk" | "network" | "load"
+
+/** a single sentinel sample as [unix ms timestamp, value] */
+export type MetricPoint = [timestamp: number, value: number]
+
+/**
+ * server metric history as exposed by coolify
+ *
+ * every series is ordered by time, null means the type was not received
+ */
+export type ServerMetrics = {
+  /** cpu usage in percent */
+  cpu: MetricPoint[] | null
+  /** memory usage in percent */
+  memory: MetricPoint[] | null
+  /** disk usage in percent, keyed by mount path */
+  disk: Record<string, MetricPoint[]> | null
+  /** received and sent bytes per second */
+  network: { rx: MetricPoint[]; tx: MetricPoint[] } | null
+  /** load averages over 1, 5 and 15 minutes */
+  load: { load1: MetricPoint[]; load5: MetricPoint[]; load15: MetricPoint[] } | null
+}
+
+/** a single flattened server metric series */
+export type ServerMetricKey =
+  "cpu" | "memory" | "disk" | "networkRx" | "networkTx" | "load1" | "load5" | "load15"
+
+/** latest server usage, null where a value is unknown */
+export type ServerUsage = Record<ServerMetricKey, number | null> & {
+  /** mount path the disk value belongs to */
+  diskMount: string | null
+  /** newest sample time, in unix ms */
+  sampledAt: number | null
+}
+
+/** summary of a metric series */
+export type MetricStats = {
+  latest: number
+  min: number
+  max: number
+  average: number
+  /** number of samples summarized */
+  count: number
+}
+
 export enum HealthStatus {
   /** every reachable resource is running and healthy */
   HEALTHY = "Healthy",
