@@ -13,9 +13,10 @@ import type { SshCredential } from "@/lib/types/ssh"
 export const sshDestination = (
   credential: Pick<SshCredential, "host" | "port" | "proxy">
 ): string =>
+  // host names are case insensitive, a case only edit still reaches the same server
   credential.proxy
-    ? `cloudflare:${credential.proxy.hostname}`
-    : `direct:${credential.host}:${credential.port}`
+    ? `cloudflare:${cloudflareHostname(credential.proxy.hostname)}`
+    : `direct:${credential.host.trim().toLowerCase()}:${credential.port}`
 
 // addresses coolify uses for the server it runs on, unreachable from a phone
 const LOCAL_ADDRESSES = ["host.docker.internal", "localhost", "127.0.0.1", "::1", ""]
@@ -45,14 +46,17 @@ export const sshHostFor = (ip: string, endpoint: string): string => {
 /**
  * normalize a cloudflare hostname
  *
- * accepts what users copy from `cloudflared access ssh --hostname` or a url
+ * accepts what users copy from `cloudflared access ssh --hostname` or a url,
+ * lowercased since dns names are case insensitive
  *
  * @param hostname typed hostname
  *
  * @returns bare host name
  */
-export const cloudflareHostname = (hostname: string): string =>
-  hostname
+export function cloudflareHostname(hostname: string): string {
+  return hostname
     .trim()
     .replace(/^[a-z]+:\/\//i, "")
     .replace(/[/?#].*$/, "")
+    .toLowerCase()
+}

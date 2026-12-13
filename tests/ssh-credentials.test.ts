@@ -165,7 +165,7 @@ describe("ssh credentials", () => {
       port: 22,
       username: "deploy",
     })
-    useSshStore.getState().pinHostKey(INSTANCE, pin)
+    void useSshStore.getState().pinHostKey(INSTANCE, pin)
     await saving
 
     expect(credential().username).toBe("deploy")
@@ -174,7 +174,7 @@ describe("ssh credentials", () => {
 
   test("a pin is dropped when the destination changes", async () => {
     await saveSshCredential(input())
-    useSshStore.getState().pinHostKey(INSTANCE, {
+    await useSshStore.getState().pinHostKey(INSTANCE, {
       algorithm: "ssh-ed25519",
       fingerprint: "SHA256:abc",
       pinnedAt: 1,
@@ -197,7 +197,7 @@ describe("ssh credentials", () => {
       username: "root",
     })
 
-    const pinned = useSshStore
+    const pinned = await useSshStore
       .getState()
       .pinHostKey(
         INSTANCE,
@@ -307,7 +307,7 @@ describe("ssh credential races", () => {
     }
     await saveSshCredential(input({ proxy }))
     const pin = { algorithm: "ssh-ed25519", fingerprint: "SHA256:abc", pinnedAt: 1 }
-    useSshStore.getState().pinHostKey(INSTANCE, pin)
+    await useSshStore.getState().pinHostKey(INSTANCE, pin)
 
     await updateSshSettings(INSTANCE, {
       host: "10.0.0.9",
@@ -358,5 +358,96 @@ describe("ssh credential races", () => {
     await removeSshCredential(INSTANCE)
     expect([...keychain.keys()].filter((key) => key.startsWith("ssh-key."))).toEqual([])
     expect(credential()).toBeUndefined()
+  })
+})
+
+describe("ssh credential record", () => {
+  const stored = () =>
+    JSON.parse(keychain.get("store:cooler-ssh") ?? "{}").state?.credentials ?? {}
+
+  test("saves of different servers at once both reach the disk", async () => {
+    await Promise.all([
+      saveSshCredential(input({ instanceId: "conn-1:node:a", privateKey: `${KEY}1` })),
+      saveSshCredential(input({ instanceId: "conn-1:node_a", privateKey: `${KEY}2` })),
+    ])
+
+    const onDisk = stored()
+    expect(Object.keys(onDisk).sort()).toEqual(["conn-1:node:a", "conn-1:node_a"])
+    for (const id of ["conn-1:node:a", "conn-1:node_a"])
+      expect(onDisk[id].secretGeneration).toBe(credential(id).secretGeneration)
+  })
+
+  test("a pin is only reported once it is on disk", async () => {
+    await saveSshCredential(input())
+    failures.set = /^store:/
+
+    await expect(
+      useSshStore
+        .getState()
+        .pinHostKey(INSTANCE, {
+          algorithm: "ssh-ed25519",
+          fingerprint: "SHA256:x",
+          pinnedAt: 1,
+        })
+    ).rejects.toThrow()
+    expect(credential().hostKey).toBeNull()
+    expect(stored()[INSTANCE].hostKey).toBeNull()
+  })
+
+  test("a hostname that only differs in case keeps the pin and the token", async () => {
+    const proxy = {
+      type: "cloudflare" as const,
+      hostname: "ssh.example.com",
+      clientId: "id",
+    }
+    await saveSshCredential(input({ proxy: { ...proxy, clientSecret: "secret" } }))
+    const pin = { algorithm: "ssh-ed25519", fingerprint: "SHA256:abc", pinnedAt: 1 }
+    await useSshStore.getState().pinHostKey(INSTANCE, pin)
+
+    await updateSshSettings(INSTANCE, {
+      ...input(),
+      proxy: { ...proxy, hostname: "SSH.Example.com" },
+    })
+    expect(credential().hostKey).toEqual(pin)
+    expect((await secretOf())?.proxyClientSecret).toBe("secret")
+  })
+
+  test("a replaced first version key is deleted by cleanup when its deletion was interrupted", async () => {
+    keychain.set("ssh-key.conn-1_server-a", "1")
+    keychain.set(
+      "ssh-key.conn-1_server-a.0",
+      '{"privateKey":"-----BEGIN OPENSSH PRIVATE KEY-----"}'
+    )
+    await useSshStore.setState({
+      credentials: {
+        [INSTANCE]: {
+          instanceId: INSTANCE,
+          connectionId: "conn-1",
+          host: "203.0.113.10",
+          port: 22,
+          username: "root",
+          source: "manual",
+          coolifyKeyUuid: null,
+          hasPassphrase: false,
+          proxy: null,
+          hostKey: null,
+          updatedAt: 1,
+        },
+      },
+    })
+
+    // the background deletion fails, as if the app closed
+    failures.delete = /^ssh-key\./
+    await saveSshCredential(input({ privateKey: `${KEY}new` }))
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(keychain.has("ssh-key.conn-1_server-a")).toBe(true)
+
+    failures.delete = null
+    await cleanupSshSecrets(
+      (instanceId, generation) =>
+        generation !== "legacy" && credential(instanceId)?.secretGeneration === generation
+    )
+    expect([...keychain.keys()].filter((key) => key.startsWith("ssh-key."))).toEqual([])
+    expect((await secretOf())?.privateKey).toBe(`${KEY}new`)
   })
 })

@@ -118,7 +118,7 @@ export const useSshAccess = (instanceId: string | undefined) => {
           )
 
         // the type of the key being trusted, a rebuilt server may use a different one
-        trustSshHostKey(id, {
+        await trustSshHostKey(id, {
           fingerprint,
           algorithm:
             hostKey?.algorithm ?? (hostKey ? null : error?.algorithm) ?? "unknown",

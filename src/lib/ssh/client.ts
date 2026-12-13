@@ -207,9 +207,18 @@ const connect = async (
 
     // trust on first use, only while this attempt still belongs to the saved credential
     if (!credential.hostKey && pool.get(instanceId) === pooled) {
-      useSshStore
-        .getState()
-        .pinHostKey(instanceId, { ...result.hostKey, pinnedAt: Date.now() }, credential)
+      // the pin must be on disk before the session is used, or a restart would trust the next key again
+      try {
+        await useSshStore
+          .getState()
+          .pinHostKey(instanceId, { ...result.hostKey, pinnedAt: Date.now() }, credential)
+      } catch {
+        void native.disconnect(result.sessionId)
+        throw new SshError(
+          "ERR_SSH_SESSION",
+          "Could not save the server's host key. Try again."
+        )
+      }
     }
 
     return result

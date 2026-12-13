@@ -37,7 +37,7 @@ type SshState = {
    */
   commitCredential: (credential: SshCredential) => Promise<void>
   /**
-   * trust a host key for a credential
+   * trust a host key for a credential, resolving once it is on disk
    *
    * @param expected only pin while this is still the saved credential
    *
@@ -47,7 +47,7 @@ type SshState = {
     instanceId: string,
     hostKey: SshHostKeyPin,
     expected?: SshCredential
-  ) => boolean
+  ) => Promise<boolean>
   /** forget a credential, resolving once that is on disk */
   removeCredential: (instanceId: string) => Promise<void>
 }
@@ -62,57 +62,74 @@ const requireLoaded = () => {
 }
 
 /**
+ * credentials with one changed
+ *
+ * @param credentials current credentials
+ * @param instanceId credential that changes
+ * @param next its new value, undefined to remove it
+ */
+const withChange = (
+  credentials: Record<string, SshCredential>,
+  instanceId: string,
+  next: SshCredential | undefined
+) => {
+  const { [instanceId]: _current, ...rest } = credentials
+  return next ? { ...rest, [instanceId]: next } : rest
+}
+
+/**
  * ssh connection details per coolify server
  *
  * only metadata is kept here, the private key and passphrase are stored
- * separately through `@/lib/ssh/secrets`
+ * separately through `@/lib/ssh/secrets`. every server shares one record, so
+ * all writes go through one queue that reads the latest set, writes it and
+ * only then publishes it
  */
 export const useSshStore = create<SshState>()(
   persist(
     (setState, getState) => {
+      let writes: Promise<unknown> = Promise.resolve()
+
       /**
-       * write the credentials now, the middleware's own write cannot be awaited
+       * change the credentials, one change at a time
        *
-       * @param credentials credentials to write
+       * @param change returns the new set from the latest one, or null to leave it
+       *
+       * @returns whether anything was written
        */
-      const persistCredentials = async (credentials: Record<string, SshCredential>) => {
-        const version = useSshStore.persist.getOptions().version ?? 0
-        // the same shape the middleware writes and reads
-        await secureStorage.setItem(
-          STORE_NAME,
-          JSON.stringify({ state: { credentials }, version })
-        )
+      const write = (
+        change: (
+          credentials: Record<string, SshCredential>
+        ) => Record<string, SshCredential> | null
+      ): Promise<boolean> => {
+        const run = writes.then(async () => {
+          requireLoaded()
+          const next = change(getState().credentials)
+          if (!next) return false
+
+          const version = useSshStore.persist.getOptions().version ?? 0
+          // the same shape the middleware reads back
+          await secureStorage.setItem(
+            STORE_NAME,
+            JSON.stringify({ state: { credentials: next }, version })
+          )
+          setState({ credentials: next })
+          return true
+        })
+        writes = run.catch(() => undefined)
+        return run
       }
 
       /**
-       * credentials with one changed
-       *
-       * @param credentials current credentials
-       * @param instanceId credential that changes
-       * @param next its new value, undefined to remove it
-       */
-      const withChange = (
-        credentials: Record<string, SshCredential>,
-        instanceId: string,
-        next: SshCredential | undefined
-      ) => {
-        const { [instanceId]: _current, ...rest } = credentials
-        return next ? { ...rest, [instanceId]: next } : rest
-      }
-
-      /**
-       * write a change, then apply it
+       * write a change to one credential
        *
        * @param instanceId credential that changes
        * @param next its new value, undefined to remove it
        */
       const commit = async (instanceId: string, next: SshCredential | undefined) => {
-        requireLoaded()
-        await persistCredentials(withChange(getState().credentials, instanceId, next))
-
-        setState((state) => {
-          const current = state.credentials[instanceId]
-          // a key pinned for the same destination while writing is kept
+        await write((credentials) => {
+          const current = credentials[instanceId]
+          // a key pinned for the same destination before this write is kept
           const applied =
             next &&
             !next.hostKey &&
@@ -120,38 +137,32 @@ export const useSshStore = create<SshState>()(
             sshDestination(current) === sshDestination(next)
               ? { ...next, hostKey: current.hostKey }
               : next
-          return { credentials: withChange(state.credentials, instanceId, applied) }
+          return withChange(credentials, instanceId, applied)
         })
       }
 
       return {
         credentials: {},
         commitCredential: (credential) => commit(credential.instanceId, credential),
-        pinHostKey: (instanceId, hostKey, expected) => {
-          const credential = getState().credentials[instanceId]
-          if (!credential || (expected && credential !== expected)) return false
-          if (useSshHydration.getState().status !== "ready") return false
-
-          setState((state) => ({
-            credentials: {
-              ...state.credentials,
-              [instanceId]: { ...credential, hostKey, updatedAt: Date.now() },
-            },
-          }))
-          return true
-        },
+        pinHostKey: (instanceId, hostKey, expected) =>
+          write((credentials) => {
+            const credential = credentials[instanceId]
+            if (!credential || (expected && credential !== expected)) return null
+            return withChange(credentials, instanceId, {
+              ...credential,
+              hostKey,
+              updatedAt: Date.now(),
+            })
+          }),
         removeCredential: (instanceId) => commit(instanceId, undefined),
       }
     },
     {
       name: STORE_NAME,
-      // the middleware writes after every change without waiting, commits wait on their own write instead
+      // the store writes on its own and waits for it, the middleware only loads
       storage: createJSONStorage(() => ({
         ...secureStorage,
-        setItem: (key: string, value: string) =>
-          Promise.resolve(secureStorage.setItem(key, value)).catch((error: unknown) =>
-            console.warn("[ssh] could not save ssh settings:", error)
-          ),
+        setItem: () => undefined,
       })),
       partialize: ({ credentials }) => ({ credentials }),
       onRehydrateStorage: () => (_state, error) => {

@@ -6,6 +6,8 @@ import { SshError } from "@/lib/ssh/errors"
 import {
   cleanupSshSecrets,
   deleteSshSecret,
+  LEGACY_GENERATION,
+  listLegacySecretForRetirement,
   readSshSecret,
   releaseSshSecret,
   retireSshSecret,
@@ -186,7 +188,9 @@ const saveCredential = async (
 
     // the token is sent before the server is verified, so a saved secret only goes back to the same tunnel and token
     const sameToken =
-      previous?.proxy?.hostname === hostname && previous.proxy.clientId === clientId
+      !!previous?.proxy &&
+      cloudflareHostname(previous.proxy.hostname) === hostname &&
+      previous.proxy.clientId === clientId
     if (input.proxy.clientSecret !== undefined) {
       proxyClientSecret = input.proxy.clientSecret?.trim() || null
     } else if (!sameToken) {
@@ -231,6 +235,9 @@ const saveCredential = async (
       secretGeneration: generation,
       updatedAt: Date.now(),
     }
+    // a first version key is listed before nothing points at it, so cleanup can always find it
+    if (replaced && replaced.secretGeneration == null)
+      await listLegacySecretForRetirement(input.instanceId)
     await useSshStore.getState().commitCredential(credential)
   } catch (error) {
     await retireSshSecret(input.instanceId, generation).catch(() => undefined)
@@ -333,8 +340,23 @@ export const isSshCredentialRemoving = (instanceId: string): boolean =>
  * @param instanceId scoped coolify server id
  * @param hostKey key to trust
  */
-export const trustSshHostKey = (instanceId: string, hostKey: SshHostKey) => {
-  useSshStore.getState().pinHostKey(instanceId, { ...hostKey, pinnedAt: Date.now() })
+export const trustSshHostKey = async (
+  instanceId: string,
+  hostKey: SshHostKey
+): Promise<void> => {
+  // reported as trusted only once it is on disk, a restart must not bring the old key back
+  try {
+    await useSshStore
+      .getState()
+      .pinHostKey(instanceId, { ...hostKey, pinnedAt: Date.now() })
+  } catch (error) {
+    throw error instanceof SshError
+      ? error
+      : new SshError(
+          "ERR_SSH_NOT_CONFIGURED",
+          "Could not save the new host key. Try again."
+        )
+  }
   notify(instanceId)
 }
 
@@ -371,22 +393,31 @@ export const importCoolifySshCredential = async (
     throw new SshError("ERR_SSH_UNAVAILABLE", "SSH isn't available in the demo.")
 
   try {
-    const [server, keys] = await Promise.all([
-      coolifyGet<CoolifyServerDetails>(
-        connection,
-        `servers/${encodeURIComponent(instance.uuid)}`
-      ),
-      coolifyGet<unknown>(connection, "security/keys"),
-    ])
-    if (!Array.isArray(keys))
-      throw new SshError("ERR_SSH_IMPORT", "Coolify returned invalid key data.")
-
+    const server = await coolifyGet<CoolifyServerDetails>(
+      connection,
+      `servers/${encodeURIComponent(instance.uuid)}`
+    )
     const keyUuid = text(server.private_key_uuid)
     const keyId = text(server.private_key_id)
-    const key = (keys as CoolifyPrivateKey[]).find(
-      (item) =>
-        (keyUuid && text(item.uuid) === keyUuid) || (keyId && text(item.id) === keyId)
-    )
+
+    // only this server's key is fetched, the list holds every key of the team
+    let key: CoolifyPrivateKey | undefined
+    if (keyUuid) {
+      key = await coolifyGet<CoolifyPrivateKey>(
+        connection,
+        `security/keys/${encodeURIComponent(keyUuid)}`
+      ).catch((error: unknown) => {
+        if (error instanceof FetchError && error.status === 404) return undefined
+        throw error
+      })
+    }
+    // older coolify versions only report the numeric id, which the list is searched for
+    if (!key && keyId) {
+      const keys = await coolifyGet<unknown>(connection, "security/keys")
+      if (!Array.isArray(keys))
+        throw new SshError("ERR_SSH_IMPORT", "Coolify returned invalid key data.")
+      key = (keys as CoolifyPrivateKey[]).find((item) => text(item.id) === keyId)
+    }
     if (!key)
       throw new SshError(
         "ERR_SSH_IMPORT",
@@ -447,10 +478,13 @@ const pruneOrphanedCredentials = () => {
 
   if (cleanedUp) return
   cleanedUp = true
-  void cleanupSshSecrets(
-    (instanceId, generation) =>
-      useSshStore.getState().credentials[instanceId]?.secretGeneration === generation
-  ).catch((error) => console.warn("[ssh] key cleanup failed:", error))
+  void cleanupSshSecrets((instanceId, generation) => {
+    const credential = useSshStore.getState().credentials[instanceId]
+    // a listed first version key stays while a credential still uses it
+    return generation === LEGACY_GENERATION
+      ? credential !== undefined && credential.secretGeneration == null
+      : credential?.secretGeneration === generation
+  }).catch((error) => console.warn("[ssh] key cleanup failed:", error))
 }
 
 useDataStore.subscribe(pruneOrphanedCredentials)

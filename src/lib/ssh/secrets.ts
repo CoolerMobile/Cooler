@@ -18,6 +18,13 @@ const INDEX_KEY = "ssh-secrets"
 // keys of the first version, still read and deleted so earlier setups keep working
 const LEGACY_PREFIX = "ssh-key."
 
+/**
+ * index name of a first version key waiting to be deleted
+ *
+ * generated names are base36, so this one never collides
+ */
+export const LEGACY_GENERATION = "legacy"
+
 /** what is kept in the keychain for a credential */
 export type SshSecret = {
   privateKey: string
@@ -124,6 +131,14 @@ export const deleteSshSecretGeneration = async (
   instanceId: string,
   generation: string
 ): Promise<void> => {
+  if (generation === LEGACY_GENERATION) {
+    await deleteLegacySecret(instanceId)
+    await updateIndex(instanceId, (entries) =>
+      entries.filter((item) => item.generation !== LEGACY_GENERATION)
+    )
+    return
+  }
+
   const entry = (await readIndex())[instanceId]?.find(
     (item) => item.generation === generation
   )
@@ -148,7 +163,7 @@ export const deleteSshSecretGeneration = async (
  *
  * @param instanceId scoped coolify server id
  */
-const deleteLegacySecret = async (instanceId: string): Promise<void> => {
+async function deleteLegacySecret(instanceId: string): Promise<void> {
   const key = legacyKey(instanceId)
   const count = await chunkCount(key)
   // the count is the only record of these chunks, so it goes last and a failure can be retried
@@ -166,12 +181,27 @@ const deleteLegacySecret = async (instanceId: string): Promise<void> => {
  * @param instanceId scoped coolify server id
  */
 export const deleteSshSecret = async (instanceId: string): Promise<void> => {
+  // the first version's key goes too, listed or not
+  await deleteLegacySecret(instanceId)
   const entries = (await readIndex())[instanceId] ?? []
   for (const { generation } of entries) {
     await deleteSshSecretGeneration(instanceId, generation)
   }
-  await deleteLegacySecret(instanceId)
 }
+
+/**
+ * list the first version's key for deletion, before a credential stops pointing at it
+ *
+ * once listed, cleanup finishes the deletion even if the app closes first
+ *
+ * @param instanceId scoped coolify server id
+ */
+export const listLegacySecretForRetirement = (instanceId: string): Promise<void> =>
+  updateIndex(instanceId, (entries) =>
+    entries.some((item) => item.generation === LEGACY_GENERATION)
+      ? entries
+      : [...entries, { generation: LEGACY_GENERATION, chunks: 0 }]
+  )
 
 /**
  * replace an older generation once the credential uses a newer one
@@ -182,10 +212,7 @@ export const deleteSshSecret = async (instanceId: string): Promise<void> => {
 export const retireSshSecret = (
   instanceId: string,
   generation: string | null
-): Promise<void> =>
-  generation === null
-    ? deleteLegacySecret(instanceId)
-    : deleteSshSecretGeneration(instanceId, generation)
+): Promise<void> => deleteSshSecretGeneration(instanceId, generation ?? LEGACY_GENERATION)
 
 /**
  * store a secret as a new generation, split into chunks small enough for every device
