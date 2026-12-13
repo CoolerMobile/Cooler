@@ -26,6 +26,7 @@ struct HostKey {
 }
 
 private struct HostKeyMismatch: Error {
+  let algorithm: String
   let fingerprint: String
 }
 
@@ -53,7 +54,9 @@ private final class HostKeyPin: NIOSSHClientServerAuthenticationDelegate, @unche
   func validateHostKey(hostKey: NIOSSHPublicKey, validationCompletePromise: EventLoopPromise<Void>) {
     let parts = String(openSSHPublicKey: hostKey).split(separator: " ")
     guard parts.count >= 2, let blob = Data(base64Encoded: String(parts[1])) else {
-      validationCompletePromise.fail(HostKeyMismatch(fingerprint: "unknown"))
+      validationCompletePromise.fail(
+        HostKeyMismatch(algorithm: parts.first.map { String($0) } ?? "unknown", fingerprint: "unknown")
+      )
       return
     }
 
@@ -68,7 +71,7 @@ private final class HostKeyPin: NIOSSHClientServerAuthenticationDelegate, @unche
     lock.unlock()
 
     if let expected, expected != key.fingerprint {
-      validationCompletePromise.fail(HostKeyMismatch(fingerprint: key.fingerprint))
+      validationCompletePromise.fail(HostKeyMismatch(algorithm: key.algorithm, fingerprint: key.fingerprint))
     } else {
       validationCompletePromise.succeed(())
     }
@@ -132,10 +135,17 @@ private enum PrivateKey {
   }
 }
 
+/// the server refused a channel request
+private struct RequestRefused: Error {}
+
+/// the channel closed before the server accepted its request
+private struct ClosedBeforeReply: Error {}
+
 /**
  * output of a child channel running one command
  *
- * reports output as it arrives and the exit status once the channel closes
+ * reports output as it arrives and the exit status once the channel closes,
+ * only touched on the channel's event loop
  */
 final class ExecHandler: ChannelDuplexHandler, @unchecked Sendable {
   typealias InboundIn = SSHChannelData
@@ -149,32 +159,75 @@ final class ExecHandler: ChannelDuplexHandler, @unchecked Sendable {
   }
 
   private let onOutput: (Output) -> Void
-  private let onExit: (Int?, Bool) -> Void
+  private let onExit: (Int?, Bool, Error?) -> Void
   private var exitStatus: Int?
   private var failed = false
+  private var error: Error?
+  private var accepted = false
+  private var expired = false
   private var finished = false
+  private var reply: EventLoopPromise<Void>?
+  private var channel: Channel?
 
   /**
    * @param onOutput called for every output chunk
-   * @param onExit called once with the exit status and whether the server refused the command
+   * @param onExit called once with the exit status, whether the server refused the command and any channel error
    */
-  init(onOutput: @escaping (Output) -> Void, onExit: @escaping (Int?, Bool) -> Void) {
+  init(onOutput: @escaping (Output) -> Void, onExit: @escaping (Int?, Bool, Error?) -> Void) {
     self.onOutput = onOutput
     self.onExit = onExit
   }
 
   func handlerAdded(context: ChannelHandlerContext) {
+    channel = context.channel
+
+    // the deadline passed before the channel existed
+    if expired {
+      context.close(promise: nil)
+      return
+    }
+
     context.channel.setOption(ChannelOptions.allowRemoteHalfClosure, value: true).whenFailure { error in
       context.fireErrorCaught(error)
     }
+  }
+
+  /**
+   * expect the server's answer to a request sent with want reply
+   *
+   * @param promise settled once the server accepts or refuses
+   */
+  func expectReply(_ promise: EventLoopPromise<Void>) {
+    if finished {
+      promise.fail(ClosedBeforeReply())
+      return
+    }
+    reply = promise
+  }
+
+  /// settle the pending reply, if any
+  private func settleReply(_ result: Result<Void, Error>) {
+    guard let reply else { return }
+    self.reply = nil
+    reply.completeWith(result)
+  }
+
+  /// close the channel now, or as soon as it exists
+  func expire() {
+    expired = true
+    channel?.close(promise: nil)
   }
 
   func userInboundEventTriggered(context: ChannelHandlerContext, event: Any) {
     switch event {
     case let status as SSHChannelRequestEvent.ExitStatus:
       exitStatus = status.exitStatus
+    case is ChannelSuccessEvent:
+      accepted = true
+      settleReply(.success(()))
     case is ChannelFailureEvent:
       failed = true
+      settleReply(.failure(RequestRefused()))
       context.close(promise: nil)
     default:
       context.fireUserInboundEventTriggered(event)
@@ -198,6 +251,8 @@ final class ExecHandler: ChannelDuplexHandler, @unchecked Sendable {
   }
 
   func errorCaught(context: ChannelHandlerContext, error: Error) {
+    // kept so exec rejects instead of returning partial output
+    if self.error == nil { self.error = error }
     context.close(promise: nil)
   }
 
@@ -213,7 +268,12 @@ final class ExecHandler: ChannelDuplexHandler, @unchecked Sendable {
   private func finish() {
     guard !finished else { return }
     finished = true
-    onExit(exitStatus, failed)
+    channel = nil
+
+    // a request the server never accepted never ran
+    if !accepted && !failed && error == nil { error = ClosedBeforeReply() }
+    settleReply(.failure(ClosedBeforeReply()))
+    onExit(exitStatus, failed, error)
   }
 }
 
@@ -224,6 +284,8 @@ final class Utf8Chunker {
   private var pending: [UInt8] = []
 
   func decode(_ buffer: ByteBuffer) -> String {
+    // nothing new to decode, held bytes wait for the next chunk
+    guard buffer.readableBytes > 0 else { return "" }
     pending.append(contentsOf: buffer.readableBytesView)
 
     // hold back an incomplete trailing character for the next chunk
@@ -308,16 +370,29 @@ final class OutputCoalescer: @unchecked Sendable {
 private final class Once<T>: @unchecked Sendable {
   private let lock = NSLock()
   private var continuation: CheckedContinuation<T, Error>?
+  private var deadline: Scheduled<Void>?
 
   init(_ continuation: CheckedContinuation<T, Error>) {
     self.continuation = continuation
   }
 
+  /// cancel this timer once settled
+  func cancelOnResume(_ deadline: Scheduled<Void>) {
+    lock.lock()
+    let settled = continuation == nil
+    if !settled { self.deadline = deadline }
+    lock.unlock()
+    if settled { deadline.cancel() }
+  }
+
   func resume(with result: Result<T, Error>) {
     lock.lock()
     let continuation = self.continuation
+    let deadline = self.deadline
     self.continuation = nil
+    self.deadline = nil
     lock.unlock()
+    deadline?.cancel()
     continuation?.resume(with: result)
   }
 }
@@ -329,7 +404,6 @@ private final class OutputBuffer: @unchecked Sendable {
   private var stdout = ByteBuffer()
   private var stderr = ByteBuffer()
   private(set) var truncated = false
-  var timedOut = false
 
   init(limit: Int) {
     self.limit = limit
@@ -496,10 +570,25 @@ final class SshConnection: @unchecked Sendable {
         timeoutMs: options.timeoutMs
       )
       tunnel = opened.tunnel
+      let descriptor = opened.descriptor
+
+      // nio can only fail to adopt the descriptor on these two calls, so they are made and checked first
+      var noSigPipe: Int32 = 1
+      let flags = fcntl(descriptor, F_GETFL)
+      guard
+        setsockopt(descriptor, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, socklen_t(MemoryLayout<Int32>.size)) == 0,
+        flags >= 0,
+        fcntl(descriptor, F_SETFL, flags | O_NONBLOCK) >= 0
+      else {
+        Darwin.close(descriptor)
+        opened.tunnel.close()
+        throw SshFailure.connect("Could not start the Cloudflare tunnel.")
+      }
+
       do {
-        channel = try await bootstrap.withConnectedSocket(opened.descriptor).get()
+        channel = try await bootstrap.withConnectedSocket(descriptor).get()
       } catch {
-        Darwin.close(opened.descriptor)
+        // nio owns the descriptor from here and closes it itself on failure
         opened.tunnel.close()
         throw SshFailure.connect("Could not start the Cloudflare tunnel.")
       }
@@ -539,13 +628,13 @@ final class SshConnection: @unchecked Sendable {
       if let mismatch = error as? HostKeyMismatch {
         throw SshFailure(
           code: "ERR_SSH_HOST_KEY_MISMATCH",
-          message: "The server's host key changed (\(mismatch.fingerprint))."
+          message: "The server's host key changed (\(mismatch.algorithm) \(mismatch.fingerprint))."
         )
       }
       if let presented = pin.presented, let expected = options.hostKeyFingerprint, presented.fingerprint != expected {
         throw SshFailure(
           code: "ERR_SSH_HOST_KEY_MISMATCH",
-          message: "The server's host key changed (\(presented.fingerprint))."
+          message: "The server's host key changed (\(presented.algorithm) \(presented.fingerprint))."
         )
       }
       if error is SignInTimeout {
@@ -598,13 +687,17 @@ final class SshConnection: @unchecked Sendable {
       throw SshFailure.session("Could not open an SSH channel.")
     }
 
+    // a written request only means it left, each one waits for the server to accept it
     do {
       switch request {
       case .exec(let command):
+        let started = try await expectReply(on: child, handler: handler)
         try await child.triggerUserOutboundEvent(
           SSHChannelRequestEvent.ExecRequest(command: command, wantReply: true)
         ).get()
+        try await started.get()
       case .shell(let cols, let rows):
+        let terminal = try await expectReply(on: child, handler: handler)
         try await child.triggerUserOutboundEvent(
           SSHChannelRequestEvent.PseudoTerminalRequest(
             wantReply: true,
@@ -616,10 +709,17 @@ final class SshConnection: @unchecked Sendable {
             terminalModes: SSHTerminalModes([:])
           )
         ).get()
+        try await terminal.get()
+
+        let shell = try await expectReply(on: child, handler: handler)
         try await child.triggerUserOutboundEvent(SSHChannelRequestEvent.ShellRequest(wantReply: true)).get()
+        try await shell.get()
       }
     } catch {
       child.close(promise: nil)
+      if error is ClosedBeforeReply {
+        throw SshFailure.session("The SSH channel closed before the command started.")
+      }
       throw SshFailure.exec("The server refused to run the command.")
     }
 
@@ -627,37 +727,64 @@ final class SshConnection: @unchecked Sendable {
   }
 
   /**
+   * wait for the server's answer to the next request sent with want reply
+   *
+   * registered before the request goes out, so the answer cannot be missed
+   *
+   * @param child child channel
+   * @param handler the child's handler, which sees the answer
+   *
+   * @returns settled once the server accepts or refuses, or the channel closes
+   */
+  private func expectReply(on child: Channel, handler: ExecHandler) async throws -> EventLoopFuture<Void> {
+    try await child.eventLoop.submit {
+      let reply = child.eventLoop.makePromise(of: Void.self)
+      handler.expectReply(reply)
+      return reply.futureResult
+    }.get()
+  }
+
+  /**
    * run a command and collect its output
    *
    * @param command shell command
-   * @param timeoutMs time before the channel is closed
+   * @param timeoutMs time before the caller gets a timeout and the channel is closed
    * @param limit output cap in bytes
    */
   func exec(_ command: String, timeoutMs: Int, limit: Int) async throws -> [String: Any] {
     let output = OutputBuffer(limit: limit)
+    // child channels share the connection's event loop
+    let eventLoop = channel.eventLoop
 
     return try await withCheckedThrowingContinuation { continuation in
       let once = Once(continuation)
       let handler = ExecHandler(
         onOutput: { output.append($0) },
-        onExit: { status, failed in
-          if output.timedOut {
-            once.resume(with: .failure(SshFailure.timeout("The command timed out.")))
-          } else if failed {
+        onExit: { status, failed, error in
+          if failed {
             once.resume(with: .failure(SshFailure.exec("The server refused to run the command.")))
+          } else if let error {
+            once.resume(with: .failure(SshFailure.session(
+              error is ClosedBeforeReply
+                ? "The SSH channel closed before the command started."
+                : "The SSH channel failed while running the command."
+            )))
           } else {
             once.resume(with: .success(output.result(exitStatus: status)))
           }
         }
       )
 
+      // started before the channel opens, so a server that never answers still settles the caller
+      let deadline = eventLoop.scheduleTask(in: .milliseconds(Int64(max(1_000, timeoutMs)))) {
+        once.resume(with: .failure(SshFailure.timeout("The command timed out.")))
+        handler.expire()
+      }
+      once.cancelOnResume(deadline)
+
       Task {
         do {
-          let child = try await openChannel(.exec(command), handler: handler)
-          child.eventLoop.scheduleTask(in: .milliseconds(Int64(max(1_000, timeoutMs)))) {
-            output.timedOut = true
-            child.close(promise: nil)
-          }
+          _ = try await openChannel(.exec(command), handler: handler)
         } catch {
           once.resume(with: .failure(error))
         }
@@ -693,7 +820,7 @@ final class SshConnection: @unchecked Sendable {
           if !text.isEmpty { output.append("stderr", text) }
         }
       },
-      onExit: { status, _ in
+      onExit: { status, _, _ in
         let restOut = stdout.flush()
         let restErr = stderr.flush()
         if !restOut.isEmpty { output.append("stdout", restOut) }
