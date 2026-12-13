@@ -1,6 +1,8 @@
 package app.getcooler.ssh
 
 import expo.modules.kotlin.exception.CodedException
+import net.schmizz.keepalive.KeepAliveProvider
+import net.schmizz.keepalive.KeepAliveRunner
 import net.schmizz.sshj.DefaultConfig
 import net.schmizz.sshj.SSHClient
 import net.schmizz.sshj.common.Buffer
@@ -37,7 +39,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
-import java.util.concurrent.atomic.AtomicReference
+import kotlin.concurrent.thread
 
 /** a failure reported to javascript with a stable code */
 class SshException(code: String, message: String, cause: Throwable? = null) : CodedException(code, message, cause) {
@@ -229,8 +231,16 @@ class SshStream(val id: String, private val session: Session, private val shell:
     runCatching { shell?.changeWindowDimensions(cols.coerceAtLeast(1), rows.coerceAtLeast(1), 0, 0) }
   }
 
+  private val closed = AtomicBoolean(false)
+
+  /** close once, an open channel off the caller thread since sshj waits for the server to confirm */
   fun close() {
-    runCatching { session.close() }
+    if (!closed.compareAndSet(false, true)) return
+    if (session.isOpen) {
+      thread(isDaemon = true, name = "cooler-ssh-stream-close") { runCatching { session.close() } }
+    } else {
+      runCatching { session.close() }
+    }
   }
 }
 
@@ -243,7 +253,15 @@ class SshConnection private constructor(private val client: SSHClient, val hostK
 
   companion object {
     private const val READ_CHUNK = 8 * 1024
-    private const val KEEP_ALIVE_SECONDS = 30
+    private const val KEEP_ALIVE_SECONDS = 15
+
+    /** unanswered keepalives before the connection counts as dead */
+    private const val KEEP_ALIVE_MISSED = 3
+
+    /** exec setup phases, see exec */
+    private const val SETUP_OPENING = 0
+    private const val SETUP_SENDING = 1
+    private const val SETUP_ABANDONED = 2
 
     /**
      * connect and authenticate
@@ -253,7 +271,8 @@ class SshConnection private constructor(private val client: SSHClient, val hostK
     fun open(options: SshConnectOptions): SshConnection {
       SshSecurity.install()
 
-      val client = SSHClient(DefaultConfig())
+      // keepalive requests expect a reply, so a dead link is noticed instead of reused
+      val client = SSHClient(DefaultConfig().apply { keepAliveProvider = KeepAliveProvider.KEEP_ALIVE })
       val pin = HostKeyPin(options.hostKeyFingerprint, options.hostKeyAlgorithm)
       client.addHostKeyVerifier(pin)
       client.connectTimeout = options.timeoutMs.coerceAtLeast(1_000)
@@ -317,7 +336,10 @@ class SshConnection private constructor(private val client: SSHClient, val hostK
         throw SshException.auth("Signing in to the server failed.", error)
       }
 
-      client.connection.keepAlive.keepAliveInterval = KEEP_ALIVE_SECONDS
+      val keepAlive = client.connection.keepAlive
+      keepAlive.keepAliveInterval = KEEP_ALIVE_SECONDS
+      // the transport dies after this many unanswered requests, which reports the disconnect
+      (keepAlive as? KeepAliveRunner)?.maxAliveCount = KEEP_ALIVE_MISSED
       val hostKey = pin.presented ?: run {
         client.disconnectQuietly()
         throw SshException.connect("The server did not present a host key.")
@@ -359,9 +381,15 @@ class SshConnection private constructor(private val client: SSHClient, val hostK
     client.transport.setDisconnectListener { _, _ -> callback() }
   }
 
+  private val closing = AtomicBoolean(false)
+
+  /** disconnect once, off the caller thread since sshj may wait on the socket */
   fun close() {
-    runCatching { client.disconnect() }
-    readers.shutdownNow()
+    if (!closing.compareAndSet(false, true)) return
+    thread(isDaemon = true, name = "cooler-ssh-close") {
+      runCatching { client.disconnect() }
+      readers.shutdownNow()
+    }
   }
 
   private fun startSession(): Session {
@@ -369,6 +397,8 @@ class SshConnection private constructor(private val client: SSHClient, val hostK
     return try {
       client.startSession()
     } catch (error: Exception) {
+      // sshj keeps an unanswered channel open registered, so the connection is not reused
+      if (isTimeout(error)) dropInBackground()
       throw SshException.session("Could not open an SSH channel.", error)
     }
   }
@@ -422,16 +452,26 @@ class SshConnection private constructor(private val client: SSHClient, val hostK
   fun exec(command: String, timeoutMs: Int, limit: Int): Map<String, Any?> {
     // one deadline covers opening the channel, the exec request and the command
     val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs.coerceAtLeast(1_000).toLong())
-    val opened = AtomicReference<Session?>(null)
-    val abandoned = AtomicBoolean(false)
+    // the worker moves opening to sending and the caller moves opening to abandoned, never both
+    val setupLock = Any()
+    var phase = SETUP_OPENING
+    var opened: Session? = null
 
     // sshj waits on the connection wide timeout during setup, so it runs here and is bounded below
     val setup = try {
       readers.submit<Session.Command> {
         val session = startSession()
-        opened.set(session)
-        // the caller gave up before seeing this session, so it is closed here
-        if (abandoned.get()) {
+        val send = synchronized(setupLock) {
+          if (phase == SETUP_ABANDONED) {
+            false
+          } else {
+            phase = SETUP_SENDING
+            opened = session
+            true
+          }
+        }
+        // the caller gave up before the request went out, so it is never sent
+        if (!send) {
           runCatching { session.close() }
           throw SshException.timeout("The command timed out.")
         }
@@ -476,21 +516,40 @@ class SshConnection private constructor(private val client: SSHClient, val hostK
         throw SshException.timeout("The command timed out.")
       }
 
+      // the command finished in time, so the readers get a short grace past the deadline
+      val collectBy = maxOf(deadline, System.nanoTime() + TimeUnit.SECONDS.toNanos(1))
+      val output = try {
+        Pair(stdout.get(remainingMs(collectBy), TimeUnit.MILLISECONDS), stderr.get(remainingMs(collectBy), TimeUnit.MILLISECONDS))
+      } catch (error: TimeoutException) {
+        timedOut = true
+        throw SshException.timeout("The command timed out.", error)
+      }
+
       return mapOf(
-        "stdout" to String(stdout.get(5, TimeUnit.SECONDS), Charsets.UTF_8),
-        "stderr" to String(stderr.get(5, TimeUnit.SECONDS), Charsets.UTF_8),
+        "stdout" to String(output.first, Charsets.UTF_8),
+        "stderr" to String(output.second, Charsets.UTF_8),
         "exitCode" to running.exitStatus,
         "truncated" to truncated.get(),
       )
     } finally {
-      // set before reading the session, so a setup still running closes its own
-      abandoned.set(true)
-      val session = opened.get()
-      // a timed out channel may never confirm the close, so the caller does not wait on it
+      // a setup still opening is abandoned, so the worker closes whatever it gets later
+      val (session, unanswered) = synchronized(setupLock) {
+        val opening = phase == SETUP_OPENING
+        if (opening) phase = SETUP_ABANDONED
+        Pair(opened, opening)
+      }
+      // sshj keeps an unanswered channel open registered, so the connection is dropped instead of reused
+      if (timedOut && unanswered) dropInBackground()
+      // an open channel may never confirm the close, so the caller does not wait on it
       if (session != null) {
-        if (timedOut) closeInBackground(session) else runCatching { session.close() }
+        if (session.isOpen) closeInBackground(session) else runCatching { session.close() }
       }
     }
+  }
+
+  /** drop the whole connection off the caller thread, the disconnect listener tells javascript */
+  private fun dropInBackground() {
+    close()
   }
 
   /** time left before the deadline, at least 1ms since sshj treats 0 as no limit */
@@ -567,7 +626,7 @@ class SshConnection private constructor(private val client: SSHClient, val hostK
     val running = try {
       session.exec(command)
     } catch (error: Exception) {
-      runCatching { session.close() }
+      closeInBackground(session)
       throw SshException.exec("The server refused to run the command.", error)
     }
 
@@ -596,7 +655,7 @@ class SshConnection private constructor(private val client: SSHClient, val hostK
       session.allocatePTY("xterm-256color", cols.coerceAtLeast(1), rows.coerceAtLeast(1), 0, 0, emptyMap())
       session.startShell()
     } catch (error: Exception) {
-      runCatching { session.close() }
+      closeInBackground(session)
       throw SshException.exec("The server refused to start a shell.", error)
     }
 
