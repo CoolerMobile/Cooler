@@ -9,6 +9,7 @@ import {
 } from "@/lib/coolify/metrics"
 import { isSshAvailable } from "@/lib/ssh/client"
 import { onSshCredentialChange } from "@/lib/ssh/credentials"
+import { sshDestination } from "@/lib/ssh/address"
 import { useSshHydration, useSshStore } from "@/lib/stores/ssh"
 import type {
   MetricPoint,
@@ -75,10 +76,11 @@ const clampWindow = (minutes: number): number =>
  */
 const sshTarget = (instanceId: string): string | null => {
   const credential = useSshStore.getState().credentials[instanceId]
-  return credential
-    ? `${credential.host}:${credential.port}|${credential.proxy?.hostname ?? ""}`
-    : null
+  return credential ? sshDestination(credential) : null
 }
+
+/** samples another feed already holds, with the ssh target they came from */
+type FeedSeed = { metrics: ServerMetrics; target: string | null }
 
 /**
  * one live metrics stream for a server
@@ -104,12 +106,14 @@ class ServerResourcesFeed {
 
   constructor(
     readonly config: FeedConfig,
-    seed?: ServerMetrics
+    seed?: FeedSeed
   ) {
     const windowMs = config.windowMinutes * MINUTE_MS
     this.state = seed
-      ? createState(mergeServerMetrics(emptyServerMetrics(), seed, windowMs))
+      ? createState(mergeServerMetrics(emptyServerMetrics(), seed.metrics, windowMs))
       : IDLE_STATE
+    // seeded samples keep their target, so a changed one still starts over
+    this.dataTarget = seed?.target ?? null
     this.context = {
       config,
       windowMs,
@@ -200,18 +204,25 @@ class ServerResourcesFeed {
     this.resume()
   }
 
-  /** the transport for the current credential, replacing one of the wrong kind */
+  /** what the feed holds, so another feed can start from it */
+  seed(): FeedSeed {
+    return { metrics: this.state.metrics, target: this.dataTarget }
+  }
+
+  /**
+   * the transport for the current credential, replacing one of the wrong kind
+   * or one kept from a different ssh target
+   */
   private currentTransport(): MetricsTransport {
     const source = this.preferredSource()
-    if (this.transport?.source === source) return this.transport
+    const target = source === "ssh" ? sshTarget(this.config.instanceId) : null
+    // samples and hardware of a previous ssh target belong to another machine
+    const targetChanged =
+      source === "ssh" && this.dataTarget !== null && this.dataTarget !== target
+    if (this.transport?.source === source && !targetChanged) return this.transport
 
-    // samples of a previous ssh target belong to another machine
-    if (source === "ssh") {
-      const target = sshTarget(this.config.instanceId)
-      if (this.dataTarget !== null && this.dataTarget !== target)
-        this.state = createState()
-      this.dataTarget = target
-    }
+    if (targetChanged) this.state = createState()
+    if (source === "ssh") this.dataTarget = target
 
     this.transport?.stop()
     this.transport =
@@ -307,7 +318,7 @@ const getFeed = (config: FeedConfig): ServerResourcesFeed => {
       feed.config.types.join(",") === config.types.join(",") &&
       hasServerMetrics(feed.getState().metrics)
   )
-  const feed = new ServerResourcesFeed(config, sibling?.getState().metrics)
+  const feed = new ServerResourcesFeed(config, sibling?.seed())
   feeds.set(key, feed)
   return feed
 }
