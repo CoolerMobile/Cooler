@@ -1,6 +1,7 @@
+import { ProgressBar } from "@/components/custom/progress"
 import { NativeForm } from "@/components/native/form"
 import { useStatusColors } from "@/components/native/host"
-import type { NativeIconName } from "@/components/native/icons"
+import { toolbarIcon, type NativeIconName } from "@/components/native/icons"
 import {
   canRequestCoolifyResourceAction,
   coolifyResourceActionErrorMessage,
@@ -10,14 +11,15 @@ import {
   type CoolifyResourceAction,
 } from "@/lib/hooks/data/coolify"
 import { useScreenOptions } from "@/lib/hooks/screen-options"
+import { useServerResources, type ServerHardware } from "@/lib/hooks/servers/resources"
 import { useFlipPrivacy } from "@/lib/hooks/security/flip-privacy"
 import { HIDDEN_VALUE } from "@/lib/privacy"
 import { useDataStore } from "@/lib/stores/data"
 import type { Resource } from "@/lib/types/coolify"
 import { upperFirstLetter } from "@/lib/utils"
-import { router, Stack, useLocalSearchParams } from "expo-router"
+import { router, Stack, useIsFocused, useLocalSearchParams } from "expo-router"
 import { useEffect, useRef, useState } from "react"
-import { Alert, Platform } from "react-native"
+import { Alert, Platform, Text } from "react-native"
 
 type DetailType = "servers" | "instances" | "resources"
 type DetailState = "healthy" | "unhealthy" | "unknown"
@@ -68,9 +70,9 @@ const ACTION_TITLES: Record<CoolifyResourceAction, string> = {
 }
 
 const ACTION_PROGRESS_TITLES: Record<CoolifyResourceAction, string> = {
-  start: "Starting…",
-  restart: "Restarting…",
-  stop: "Stopping…",
+  start: "Starting...",
+  restart: "Restarting...",
+  stop: "Stopping...",
 }
 
 const ACTION_PAST_TENSE: Record<CoolifyResourceAction, string> = {
@@ -78,6 +80,63 @@ const ACTION_PAST_TENSE: Record<CoolifyResourceAction, string> = {
   restart: "restarted",
   stop: "stopped",
 }
+
+// only what the resources section shows is sampled
+const RESOURCE_TYPES = ["cpu", "memory"] as const
+
+/**
+ * processor as shown beside its usage
+ *
+ * @param hardware host hardware, null until read
+ *
+ * @returns label such as `AMD EPYC 7763 4-Core`, null when unknown
+ */
+const cpuLabel = (hardware: ServerHardware | null): string | null => {
+  if (!hardware) return null
+  const cores = hardware.cpuCores ? `${hardware.cpuCores}-Core` : null
+  return [hardware.cpuModel, cores].filter(Boolean).join(" ") || null
+}
+
+/**
+ * memory size as shown beside its usage
+ *
+ * the kernel keeps some memory for itself, so a 16 GB host reports about 15.6
+ * and is rounded back up
+ *
+ * @param bytes memory the kernel manages
+ *
+ * @returns label such as `16 GB`, null when unknown
+ */
+const memoryLabel = (bytes: number | null | undefined): string | null => {
+  if (!bytes) return null
+  const gigabytes = bytes / 1_024 ** 3
+  return gigabytes >= 2 ? `${Math.round(gigabytes)} GB` : `${gigabytes.toFixed(1)} GB`
+}
+
+/**
+ * usage as shown above its bar
+ *
+ * @param value percent, null when unknown
+ */
+const percentLabel = (value: number | null) => (value === null ? "--" : `${Math.round(value)}%`)
+
+/**
+ * usage as shown above its bar, telling apart a value the server stopped reporting
+ *
+ * @param value percent, null when unknown
+ * @param unavailable whether the latest update lacked this value
+ */
+const usageLabel = (value: number | null, unavailable: boolean) => {
+  if (!unavailable) return percentLabel(value)
+  return value === null ? "Unavailable" : `${percentLabel(value)}, last known`
+}
+
+/**
+ * usage as its bar takes it
+ *
+ * @param value percent, null when unknown
+ */
+const progress = (value: number | null) => (value === null ? 0 : Math.min(1, Math.max(0, value / 100)))
 
 /**
  * open the logs screen for a resource
@@ -116,6 +175,20 @@ export default function ResourceScreen() {
   const instance = type === "instances" ? instances.find((item) => item.id === id) : undefined
   const selectedResource = type === "resources" ? resources.find((item) => item.id === id) : undefined
 
+  // ssh targets a machine, a connection is only unambiguous when it manages one
+  const serverInstances = server
+    ? instances.filter((item) => item.connectionId === server.id)
+    : []
+  const sshInstanceId =
+    instance?.id ?? (serverInstances.length === 1 ? serverInstances[0].id : undefined)
+
+  // live usage of that machine, only while this screen is in front
+  const isFocused = useIsFocused()
+  const serverResources = useServerResources(sshInstanceId, {
+    types: RESOURCE_TYPES,
+    enabled: isFocused,
+  })
+
   useEffect(() => {
     actionOperationId.current += 1
     actionInFlight.current = false
@@ -143,7 +216,7 @@ export default function ResourceScreen() {
     setActionFeedback({
       phase: "requesting",
       title: `${ACTION_PROGRESS_TITLES[action]}`,
-      message: "Sending the request to Coolify…",
+      message: "Sending the request to Coolify...",
     })
 
     try {
@@ -153,7 +226,7 @@ export default function ResourceScreen() {
       setActionFeedback({
         phase: "updating",
         title: `${ACTION_TITLES[action]} queued`,
-        message: `${result.message} Refreshing its status now…`,
+        message: `${result.message} Refreshing its status now...`,
       })
 
       const controller = new AbortController()
@@ -280,13 +353,29 @@ export default function ResourceScreen() {
   const mask = (value: string) => (isHidden ? HIDDEN_VALUE : value)
 
   const screen = (
-    <Stack.Screen
-      options={options({
-        title: isHidden || !summary ? "Details" : summary.title,
-        headerBackButtonDisplayMode: "minimal",
-        headerTransparent: Platform.OS === "ios",
-      })}
-    />
+    <>
+      <Stack.Screen
+        options={options({
+          title: isHidden || !summary ? "Details" : summary.title,
+          headerBackButtonDisplayMode: "minimal",
+          headerTransparent: Platform.OS === "ios",
+        })}
+      />
+
+      {/* ssh access - for a coolify server, or a connection that manages exactly one */}
+      {sshInstanceId ? (
+        <Stack.Toolbar placement="right">
+          <Stack.Toolbar.Button
+            icon={toolbarIcon("terminal")}
+            accessibilityLabel="SSH Access"
+            disabled={isHidden}
+            onPress={() =>
+              router.navigate({ pathname: "/infra/ssh", params: { instanceId: sshInstanceId } })
+            }
+          />
+        </Stack.Toolbar>
+      ) : null}
+    </>
   )
 
   if (!summary) {
@@ -310,6 +399,32 @@ export default function ResourceScreen() {
     ? selectedResource.status === "running" || selectedResource.status === "unknown"
     : false
   const supportsActions = selectedResource ? supportsCoolifyResourceActions(selectedResource) : false
+
+  // resource colors
+  const resourceColor = {
+    cpu: "green",
+    ram: "orange",
+  }
+
+  // where the usage comes from, or why there is none
+  const { usage, hardware, unavailableTypes } = serverResources
+  const resourcesFooter = (() => {
+    const { status, source, error, refreshIntervalMs } = serverResources
+    if (status === "idle" || status === "loading") return "Loading usage..."
+    if (status === "error" || status === "unsupported" || status === "disabled")
+      return error ?? "Usage is unavailable for this server."
+
+    const cadence = refreshIntervalMs ? ` every ${Math.round(refreshIntervalMs / 1_000)} seconds` : ""
+    const origin =
+      status === "stale"
+        ? `Showing the last known usage. ${error ?? ""}`.trim()
+        : source === "ssh"
+          ? `Live over SSH, updated${cadence}.`
+          : `From Coolify, updated${cadence}.`
+    return source === "api" && !hardware ? `${origin} Set up SSH Access to see hardware details.` : origin
+  })()
+  const cpuHardware = cpuLabel(hardware)
+  const memoryHardware = memoryLabel(hardware?.memoryBytes)
 
   // screen
   return (
@@ -348,6 +463,36 @@ export default function ResourceScreen() {
             <NativeForm.Row key={label} title={label} subtitle={mask(value)} copyable={!isHidden} />
           ))}
         </NativeForm.Section>
+
+        {/* server resources - for the machine behind this item, a connection only shows it when it manages one */}
+        {sshInstanceId ? (
+          <NativeForm.Section title="Resources" footer={resourcesFooter}>
+            <NativeForm.Row
+              icon="resources.cpu"
+              iconColor={resourceColor.cpu}
+              title="CPU Usage"
+              subtitle={
+                <NativeForm.View className="flex flex-row items-center justify-between">
+                  <Text className="text-muted-foreground">{usageLabel(usage.cpu, unavailableTypes.includes("cpu"))}</Text>
+                  {cpuHardware ? <Text className="text-muted-foreground">{mask(cpuHardware)}</Text> : null}
+                </NativeForm.View>
+              }>
+              <ProgressBar color={resourceColor.cpu} current={progress(usage.cpu)} />
+            </NativeForm.Row>
+            <NativeForm.Row
+              icon="resources.ram"
+              iconColor={resourceColor.ram}
+              title="RAM Usage"
+              subtitle={
+                <NativeForm.View className="flex flex-row items-center justify-between">
+                  <Text className="text-muted-foreground">{usageLabel(usage.memory, unavailableTypes.includes("memory"))}</Text>
+                  {memoryHardware ? <Text className="text-muted-foreground">{mask(memoryHardware)}</Text> : null}
+                </NativeForm.View>
+              }>
+              <ProgressBar color={resourceColor.ram} current={progress(usage.memory)} />
+            </NativeForm.Row>
+          </NativeForm.Section>
+        ) : null}
 
         {/* actions */}
         {selectedResource ? (

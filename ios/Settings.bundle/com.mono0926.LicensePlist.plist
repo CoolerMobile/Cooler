@@ -2156,6 +2156,14 @@
 		</dict>
 		<dict>
 			<key>File</key>
+			<string>com.mono0926.LicensePlist/BigInt</string>
+			<key>Title</key>
+			<string>BigInt (5.7.0)</string>
+			<key>Type</key>
+			<string>PSChildPaneSpecifier</string>
+		</dict>
+		<dict>
+			<key>File</key>
 			<string>com.mono0926.LicensePlist/boolbase@1.0.0</string>
 			<key>Title</key>
 			<string>boolbase (1.0.0)</string>
@@ -2295,6 +2303,14 @@
 			<string>com.mono0926.LicensePlist/ci-info@3.9.0</string>
 			<key>Title</key>
 			<string>ci-info (3.9.0)</string>
+			<key>Type</key>
+			<string>PSChildPaneSpecifier</string>
+		</dict>
+		<dict>
+			<key>File</key>
+			<string>com.mono0926.LicensePlist/Citadel</string>
+			<key>Title</key>
+			<string>Citadel (0.11.1)</string>
 			<key>Type</key>
 			<string>PSChildPaneSpecifier</string>
 		</dict>
@@ -5191,6 +5207,70 @@
 			<string>com.mono0926.LicensePlist/supports-preserve-symlinks-flag@1.0.0</string>
 			<key>Title</key>
 			<string>supports-preserve-symlinks-flag (1.0.0)</string>
+			<key>Type</key>
+			<string>PSChildPaneSpecifier</string>
+		</dict>
+		<dict>
+			<key>File</key>
+			<string>com.mono0926.LicensePlist/swift-asn1</string>
+			<key>Title</key>
+			<string>swift-asn1 (1.7.6)</string>
+			<key>Type</key>
+			<string>PSChildPaneSpecifier</string>
+		</dict>
+		<dict>
+			<key>File</key>
+			<string>com.mono0926.LicensePlist/swift-atomics</string>
+			<key>Title</key>
+			<string>swift-atomics (1.3.1)</string>
+			<key>Type</key>
+			<string>PSChildPaneSpecifier</string>
+		</dict>
+		<dict>
+			<key>File</key>
+			<string>com.mono0926.LicensePlist/swift-collections</string>
+			<key>Title</key>
+			<string>swift-collections (1.7.7)</string>
+			<key>Type</key>
+			<string>PSChildPaneSpecifier</string>
+		</dict>
+		<dict>
+			<key>File</key>
+			<string>com.mono0926.LicensePlist/swift-crypto</string>
+			<key>Title</key>
+			<string>swift-crypto (3.15.1)</string>
+			<key>Type</key>
+			<string>PSChildPaneSpecifier</string>
+		</dict>
+		<dict>
+			<key>File</key>
+			<string>com.mono0926.LicensePlist/swift-log</string>
+			<key>Title</key>
+			<string>swift-log (1.18.0)</string>
+			<key>Type</key>
+			<string>PSChildPaneSpecifier</string>
+		</dict>
+		<dict>
+			<key>File</key>
+			<string>com.mono0926.LicensePlist/swift-nio</string>
+			<key>Title</key>
+			<string>swift-nio (2.106.0)</string>
+			<key>Type</key>
+			<string>PSChildPaneSpecifier</string>
+		</dict>
+		<dict>
+			<key>File</key>
+			<string>com.mono0926.LicensePlist/swift-nio-ssh</string>
+			<key>Title</key>
+			<string>swift-nio-ssh (0.3.5)</string>
+			<key>Type</key>
+			<string>PSChildPaneSpecifier</string>
+		</dict>
+		<dict>
+			<key>File</key>
+			<string>com.mono0926.LicensePlist/swift-system</string>
+			<key>Title</key>
+			<string>swift-system (1.9.1)</string>
 			<key>Type</key>
 			<string>PSChildPaneSpecifier</string>
 		</dict>

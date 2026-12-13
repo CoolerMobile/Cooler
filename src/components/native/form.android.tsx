@@ -1,7 +1,7 @@
 import { useAppLocked } from "@/components/custom/app-lock"
 import { useAppTheme } from "@/components/custom/theme"
 import { NativeHost } from "@/components/native/host"
-import { NativeIcons, type NativeIconName } from "@/components/native/icons"
+import { nativeIcon, type NativeIconName } from "@/components/native/icons"
 import type {
   FormHostedProps,
   FormButtonProps,
@@ -18,6 +18,7 @@ import type {
   FormTextFieldProps,
   FormTimeProps,
   FormToggleProps,
+  FormViewProps,
 } from "@/components/native/form.types"
 import { RNHostView, TextInput } from "@expo/ui"
 import * as Clipboard from "expo-clipboard"
@@ -75,7 +76,7 @@ type Position = "only" | "leading" | "middle" | "trailing"
 const FULL_RADIUS = 20
 const SMALL_RADIUS = 4
 
-const source = (icon: NativeIconName) => NativeIcons[icon] as ImageSourcePropType
+const source = (icon: NativeIconName) => nativeIcon(icon) as ImageSourcePropType
 
 /**
  * corner radii for a row, given its place in the section
@@ -89,6 +90,16 @@ const cornerRadii = (position: Position) => {
   const bottom = position === "only" || position === "trailing" ? FULL_RADIUS : SMALL_RADIUS
   return { topStart: top, topEnd: top, bottomStart: bottom, bottomEnd: bottom }
 }
+
+/**
+ * whether a node is plain text
+ *
+ * @param node node to check
+ *
+ * @returns {boolean} plain text
+ */
+const isText = (node: ReactNode): node is string | number =>
+  typeof node === "string" || typeof node === "number"
 
 const positionOf = (index: number, total: number): Position =>
   total === 1 ? "only" : index === 0 ? "leading" : index === total - 1 ? "trailing" : "middle"
@@ -144,7 +155,8 @@ function FormContent({ children, onRefresh }: FormProps) {
  * sheets are drawn above the app lock cover, so they hide while the app
  * is locked and come back once it unlocks
  */
-function Sheet({ children, open, onDismiss }: FormSheetProps) {
+function Sheet({ children, open, onDismiss, title }: FormSheetProps) {
+  const colors = useMaterialColors()
   const locked = useAppLocked()
   const visible = open && !locked
   const sheetRef = useRef<ModalBottomSheetRef>(null)
@@ -194,6 +206,14 @@ function Sheet({ children, open, onDismiss }: FormSheetProps) {
         <Column
           verticalArrangement={{ spacedBy: 24 }}
           modifiers={[fillMaxWidth(), verticalScroll(), padding(16, 0, 16, 24)]}>
+          {/* headline lines up with the 24dp sheet inset, like material sheets */}
+          {title ? (
+            <Column modifiers={[padding(8, 0, 8, 0)]}>
+              <Text color={colors.onSurface} style={{ typography: "titleLarge" }}>
+                {title}
+              </Text>
+            </Column>
+          ) : null}
           {children}
         </Column>
       </ModalBottomSheet>
@@ -276,8 +296,17 @@ function RowShell({
   onPress,
   titleColor,
   trailing,
+  children,
 }: Omit<FormRowProps, "value" | "valueColor" | "chevron"> & { titleColor?: string; trailing?: ReactNode }) {
   const colors = useMaterialColors()
+  // only plain text fits in a compose text, anything else is rendered as is
+  const subtitleText = !subtitle ? null : isText(subtitle) ? (
+    <Text maxLines={subtitleLines} overflow={subtitleLines ? "ellipsis" : undefined}>
+      {subtitle}
+    </Text>
+  ) : (
+    subtitle
+  )
 
   return (
     <ListItem
@@ -290,12 +319,18 @@ function RowShell({
       <ListItem.HeadlineContent>
         <Text color={titleColor}>{title}</Text>
       </ListItem.HeadlineContent>
-      {subtitle ? (
+      {children ? (
+        // inner content sits under the subtitle, like the progress row bar
         <ListItem.SupportingContent>
-          <Text maxLines={subtitleLines} overflow={subtitleLines ? "ellipsis" : undefined}>
-            {subtitle}
-          </Text>
+          <Column verticalArrangement={{ spacedBy: 8 }} modifiers={[fillMaxWidth()]}>
+            {subtitleText}
+            <Column verticalArrangement={{ spacedBy: 8 }} modifiers={[fillMaxWidth(), padding(0, 4, 0, 0)]}>
+              {children}
+            </Column>
+          </Column>
         </ListItem.SupportingContent>
+      ) : subtitleText ? (
+        <ListItem.SupportingContent>{subtitleText}</ListItem.SupportingContent>
       ) : null}
       {icon ? (
         <ListItem.LeadingContent>
@@ -325,13 +360,18 @@ function Row({
   // compose text cannot be selected, so copyable subtitles get a copy button
   const subtitle = props.subtitle
   const actions: FormRowAction[] | undefined =
-    copyable && subtitle
+    copyable && subtitle && isText(subtitle)
       ? [
           ...(rowActions ?? []),
           {
             title: `Copy ${props.title}`,
             icon: "copy",
-            onPress: () => void Clipboard.setStringAsync(subtitle),
+            onPress: () => {
+              // only copy if string
+              if (typeof subtitle === "string") {
+                Clipboard.setStringAsync(String(subtitle))
+              }
+            },
           },
         ]
       : rowActions
@@ -598,6 +638,21 @@ function HostedRow({ children, height }: FormHostedProps) {
   )
 }
 
+/**
+ * react native view in a form row, sized to its content
+ */
+function ViewRow({ style, ...props }: FormViewProps) {
+  const colors = useMaterialColors()
+
+  return (
+    <Box modifiers={[fillMaxWidth(), background(colors.surfaceContainer), padding(16, 12, 16, 12)]}>
+      <RNHostView matchContents={{ vertical: true }}>
+        <View {...props} style={[{ width: "100%" }, style]} />
+      </RNHostView>
+    </Box>
+  )
+}
+
 export const NativeForm = Object.assign(Form, {
   Sheet,
   Section,
@@ -608,6 +663,7 @@ export const NativeForm = Object.assign(Form, {
   TextField: TextFieldRow,
   Button: ButtonRow,
   Hosted: HostedRow,
+  View: ViewRow,
   Segmented,
   Progress: ProgressRow,
   Empty,

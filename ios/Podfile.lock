@@ -1,4 +1,6 @@
 PODS:
+  - CoolerSsh (1.0.0):
+    - ExpoModulesCore
   - EXApplication (57.0.3):
     - ExpoModulesCore
   - EXConstants (57.0.25):
@@ -2552,6 +2554,7 @@ PODS:
   - Yoga (0.0.0)
 
 DEPENDENCIES:
+  - CoolerSsh (from `../modules/cooler-ssh/ios`)
   - EXApplication (from `../node_modules/expo-application/ios`)
   - EXConstants (from `../node_modules/expo-constants/ios`)
   - EXJSONUtils (from `../node_modules/expo-json-utils/ios`)
@@ -2688,6 +2691,8 @@ SPEC REPOS:
     - Sentry
 
 EXTERNAL SOURCES:
+  CoolerSsh:
+    :path: "../modules/cooler-ssh/ios"
   EXApplication:
     :path: "../node_modules/expo-application/ios"
   EXConstants:
@@ -2947,6 +2952,7 @@ EXTERNAL SOURCES:
     :path: "../node_modules/react-native/ReactCommon/yoga"
 
 SPEC CHECKSUMS:
+  CoolerSsh: 345b0943b217c1b3bc420152686cbb5294c3977a
   EXApplication: a727f05eb8592f0bc764f6ab8d51eacc158652ec
   EXConstants: e59c28e02833575201660b07e9d5b1efd49bfc0f
   EXJSONUtils: a49e3ef80dff762108e5690c7b2f360675dcf7f6

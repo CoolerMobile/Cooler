@@ -47,6 +47,24 @@ export const NativeIcons = {
   resource: Icon.select({ ios: "books.vertical", android: import("@expo/material-symbols/stacks.xml") }),
   data: Icon.select({ ios: "cylinder.split.1x2", android: import("@expo/material-symbols/database.xml") }),
 
+  // server resources
+  resources: {
+    cpu: Icon.select({
+      ios: "cpu.fill",
+      android: import("@expo/material-symbols/developer_board.xml"),
+    }),
+    ram: Icon.select({
+      ios: "memorychip.fill",
+      android: import("@expo/material-symbols/memory.xml"),
+    }),
+  },
+
+  // server access
+  ssh: Icon.select({
+    ios: "terminal.fill",
+    android: import("@expo/material-symbols/terminal.xml"),
+  }),
+
   // status
   healthy: Icon.select({
     ios: "checkmark.circle.fill",
@@ -151,7 +169,33 @@ export const NativeIcons = {
   }),
 } as const
 
-export type NativeIconName = keyof typeof NativeIcons
+/**
+ * single resolved icon value
+ */
+type NativeIconValue = ReturnType<typeof Icon.select>
+
+/**
+ * dotted paths to every icon leaf, nested groups included
+ *
+ * @example "server" | "resources.cpu" | "resources.ram"
+ */
+type NativeIconPaths<T> = {
+  [K in keyof T & string]: [NativeIconValue] extends [T[K]] ? K : `${K}.${NativeIconPaths<T[K]>}`
+}[keyof T & string]
+
+export type NativeIconName = NativeIconPaths<typeof NativeIcons>
+
+/**
+ * resolve an icon by name, supporting dotted lookup for nested groups
+ *
+ * @param name icon name, e.g. `server` or `resources.cpu`
+ *
+ * @returns {NativeIconValue} sf symbol on ios, image source on android
+ */
+export const nativeIcon = (name: NativeIconName): NativeIconValue =>
+  name
+    .split(".")
+    .reduce<unknown>((node, key) => (node as Record<string, unknown>)[key], NativeIcons) as NativeIconValue
 
 /**
  * icon for native header toolbar items
@@ -160,4 +204,4 @@ export type NativeIconName = keyof typeof NativeIcons
  *
  * @returns {SFSymbol | ImageSourcePropType} sf symbol on ios, image source on android
  */
-export const toolbarIcon = (name: NativeIconName) => NativeIcons[name] as SFSymbol | ImageSourcePropType
+export const toolbarIcon = (name: NativeIconName) => nativeIcon(name) as SFSymbol | ImageSourcePropType

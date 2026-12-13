@@ -9,6 +9,10 @@ const config = getSentryExpoConfig(__dirname, {
 })
 config.resolver.assetExts.push("md")
 
+// metro caches transforms without looking at inlined env values, so a perf build
+// must not leave its transforms behind for the next store build
+config.cacheVersion = `ssh-perf-${process.env.EXPO_PUBLIC_SSH_PERF ?? "0"}`
+
 module.exports = withNativeWind(config, {
   input: "./global.css",
   inlineRem: 16,

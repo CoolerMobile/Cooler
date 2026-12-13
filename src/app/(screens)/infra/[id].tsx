@@ -5,7 +5,8 @@ import { toolbarIcon } from "@/components/native/icons"
 import { refreshCoolifyData } from "@/lib/hooks/data/coolify"
 import { useScreenOptions } from "@/lib/hooks/screen-options"
 import { ServerData } from "@/lib/hooks/servers/connection"
-import { useDataStore } from "@/lib/stores/data"
+import { removeSshCredentialsForConnection } from "@/lib/ssh/credentials"
+import { saveDataStore, useDataStore } from "@/lib/stores/data"
 import { useDeploymentStore } from "@/lib/stores/deployments"
 import { deleteNotificationsForServer } from "@/lib/storage/notifications"
 import { Instance, Resource } from "@/lib/types/coolify"
@@ -74,10 +75,10 @@ const InfraToolbar = ({
       </Stack.Toolbar.Menu>
       <Stack.Toolbar.Menu title="Ordering" icon={toolbarIcon("sort")}>
         <Stack.Toolbar.MenuAction isOn={order === "ascending"} onPress={() => onOrderChange("ascending")}>
-          Name: A–Z
+          Name: A-Z
         </Stack.Toolbar.MenuAction>
         <Stack.Toolbar.MenuAction isOn={order === "descending"} onPress={() => onOrderChange("descending")}>
-          Name: Z–A
+          Name: Z-A
         </Stack.Toolbar.MenuAction>
       </Stack.Toolbar.Menu>
     </Stack.Toolbar.Menu>
@@ -256,7 +257,19 @@ export default function Infra() {
       await deleteNotificationsForServer(serverId)
       useDeploymentStore.getState().removeServerData(serverId, server.nickname)
       useDataStore.getState().removeServerData(serverId)
-      Alert.alert("Server removed", `${server.nickname} and its local data were removed.`)
+
+      // ssh keys are erased only once the removal is on disk, and reported only once they are gone
+      await saveDataStore()
+      const sshRemoved = await removeSshCredentialsForConnection(serverId).then(
+        () => true,
+        () => false
+      )
+      Alert.alert(
+        "Server removed",
+        sshRemoved
+          ? `${server.nickname} and its local data were removed.`
+          : `${server.nickname} was removed, but its SSH key couldn't be deleted from this device yet. Cooler will keep trying.`
+      )
     } catch (error) {
       Alert.alert(
         "Could not remove server",

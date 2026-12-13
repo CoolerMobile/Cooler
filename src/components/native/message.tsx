@@ -1,5 +1,5 @@
 import { NativeHost, useStatusColors } from "@/components/native/host"
-import { NativeIcons, type NativeIconName } from "@/components/native/icons"
+import { nativeIcon, type NativeIconName } from "@/components/native/icons"
 import { Button, Column, Icon, Text } from "@expo/ui"
 
 export type NativeMessageProps = {
@@ -23,7 +23,7 @@ export function NativeMessage({ icon, title, description, action }: NativeMessag
   return (
     <NativeHost matchContents={{ vertical: true }} style={{ width: "100%" }}>
       <Column alignment="center" spacing={12}>
-        <Icon name={NativeIcons[icon]} size={44} color={statusColors.neutral} />
+        <Icon name={nativeIcon(icon)} size={44} color={statusColors.neutral} />
         <Text textStyle={{ fontSize: 22, fontWeight: "700", textAlign: "center" }}>{title}</Text>
         {description ? (
           <Text textStyle={{ fontSize: 15, color: statusColors.neutral, textAlign: "center" }}>

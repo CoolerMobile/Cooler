@@ -3,17 +3,17 @@ import { beforeEach, describe, expect, mock, test } from "bun:test"
 // the store persists through secure storage, swap it for an in-memory stub
 mock.module("@/lib/hooks/secure", () => {
   const memory = new Map<string, string>()
-  return {
-    migratingSecureStorage: {
-      getItem: (key: string) => memory.get(key) ?? null,
-      setItem: (key: string, value: string) => {
-        memory.set(key, value)
-      },
-      removeItem: (key: string) => {
-        memory.delete(key)
-      },
+  const storage = {
+    getItem: (key: string) => memory.get(key) ?? null,
+    setItem: (key: string, value: string) => {
+      memory.set(key, value)
+    },
+    removeItem: (key: string) => {
+      memory.delete(key)
     },
   }
+  // mocks are shared across test files, so both storages are provided
+  return { migratingSecureStorage: storage, secureStorage: storage }
 })
 
 const { useAccountStore } = await import("@/lib/stores/account")

@@ -5,6 +5,7 @@
     "types": ["bun"],
     "paths": {
       "@/*": ["./src/*"],
+      "@/modules/*": ["./modules/*"],
       "@/assets/*": ["./assets/*"],
     },
   },

@@ -177,10 +177,13 @@ export const NewServerSheet = ({ open, onOpenChange, server }: Props) => {
 
   // sheet
   return (
-    <NativeForm.Sheet open={open} onDismiss={() => onOpenChange(false)} fraction={0.75}>
+    <NativeForm.Sheet
+      title={isEditing ? "Edit Server" : "Add a Server"}
+      open={open}
+      onDismiss={() => onOpenChange(false)}
+      fraction={0.75}>
       <Fragment key={formKey}>
         <NativeForm.Section
-          title={isEditing ? "Edit Server" : "Add a Server"}
           footer={
             isEditing
               ? "Update the connection details for this Coolify server."

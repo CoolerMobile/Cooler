@@ -19,7 +19,9 @@ import {
   deploymentLogEntries,
   runtimeLogs,
   seededId,
+  serverMetricSample,
   type DemoLogSegment,
+  type DemoServerMetricSample,
 } from "@/lib/demo/generators"
 import type { BridgeLink } from "@/lib/types/account"
 
@@ -40,6 +42,12 @@ const PENDING_EVENT_LIMIT = 20
 const CHALLENGE_LIMIT = 10
 
 const DEFAULT_LOG_LINES = 100
+
+// sentinel's default sample rate and metrics retention
+const METRICS_STEP_MS = 10_000
+const METRICS_HISTORY_DAYS = 7
+const METRIC_TYPES = ["cpu", "memory", "disk", "network", "load"]
+
 const MINUTE_MS = 60_000
 const HOUR_MS = 60 * MINUTE_MS
 
@@ -401,6 +409,8 @@ export class DemoEngine {
     if (collection === "servers" && method === "GET") {
       if (!id) return this.serverList(connection)
       if (action === "resources" && !extra) return this.serverResources(connection, id)
+      if (action === "metrics" && !extra) return this.serverMetrics(connection, id, route.query, now)
+      if (action === "sentinel" && !extra) return this.sentinel(connection, id, now)
       return notFound()
     }
 
@@ -515,6 +525,79 @@ export class DemoEngine {
     return this.resourcesFor(connection)
       .filter(({ fixture }) => fixture.serverUuid === serverUuid)
       .map((resource) => this.resourceSummary(resource))
+  }
+
+  private findServer(connection: DemoConnectionFixture, serverUuid: string) {
+    const server = DEMO_SERVERS.find(
+      (item) => item.uuid === serverUuid && item.connectionId === connection.id
+    )
+    if (!server) throw new DemoRequestError(404, "Server not found.")
+
+    return server
+  }
+
+  /**
+   * sentinel metric history, shaped like `GET /servers/{uuid}/metrics`
+   *
+   * samples are spaced like sentinel's default refresh rate, and longer
+   * ranges are averaged per bucket like coolify does
+   */
+  private serverMetrics(
+    connection: DemoConnectionFixture,
+    serverUuid: string,
+    query: URLSearchParams,
+    now: number
+  ) {
+    const server = this.findServer(connection, serverUuid)
+
+    const minutes = Number(query.get("minutes") ?? 10)
+    if (!Number.isInteger(minutes) || minutes < 1) {
+      throw new DemoRequestError(422, "The minutes field must be at least 1.")
+    }
+    if (minutes > METRICS_HISTORY_DAYS * 24 * 60) {
+      throw new DemoRequestError(
+        422,
+        `The requested metrics history exceeds the configured Sentinel retention period of ${METRICS_HISTORY_DAYS} day(s).`
+      )
+    }
+
+    const types = (query.get("types") ?? "cpu,memory").split(",")
+    const unknown = types.filter((type) => !METRIC_TYPES.includes(type))
+    if (unknown.length > 0) throw new DemoRequestError(422, `Unknown metric types: ${unknown.join(", ")}.`)
+
+    const step = minutes > 60 ? Math.ceil(minutes / 1_000) * MINUTE_MS : METRICS_STEP_MS
+    const end = Math.floor(now / step) * step
+    const samples: [number, DemoServerMetricSample][] = []
+    for (let time = Math.ceil((now - minutes * MINUTE_MS) / step) * step; time <= end; time += step) {
+      samples.push([time, serverMetricSample(server.uuid, time)])
+    }
+
+    const series = (field: keyof DemoServerMetricSample) =>
+      samples.map(([time, sample]) => [time, sample[field]])
+    const metrics: Record<string, unknown> = {}
+    for (const type of new Set(types)) {
+      if (type === "cpu" || type === "memory") metrics[type] = series(type)
+      if (type === "disk") metrics.disk = { "/": series("disk") }
+      if (type === "network") metrics.network = { rx: series("rx"), tx: series("tx") }
+      if (type === "load")
+        metrics.load = { load1: series("load1"), load5: series("load5"), load15: series("load15") }
+    }
+
+    return metrics
+  }
+
+  private sentinel(connection: DemoConnectionFixture, serverUuid: string, now: number) {
+    this.findServer(connection, serverUuid)
+
+    return {
+      is_sentinel_enabled: true,
+      is_metrics_enabled: true,
+      is_sentinel_debug_enabled: false,
+      sentinel_metrics_refresh_rate_seconds: METRICS_STEP_MS / 1_000,
+      sentinel_metrics_history_days: METRICS_HISTORY_DAYS,
+      sentinel_push_interval_seconds: 60,
+      sentinel_updated_at: iso(now - (now % 60_000)),
+    }
   }
 
   private projectList(connection: DemoConnectionFixture) {

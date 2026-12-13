@@ -1,0 +1,29 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'app.getcooler.ssh'
+version = '1.0.0'
+
+android {
+  namespace "app.getcooler.ssh"
+  defaultConfig {
+    versionCode 1
+    versionName '1.0.0'
+  }
+}
+
+dependencies {
+  implementation "com.hierynomus:sshj:0.50.0"
+
+  // sshj treats bouncy castle as optional, android's built in provider lacks ed25519
+  implementation "org.bouncycastle:bcprov-jdk18on:1.87"
+  implementation "org.bouncycastle:bcpkix-jdk18on:1.87"
+
+  // websocket for cloudflare access tunnels, react native already ships this version
+  implementation "com.squareup.okhttp3:okhttp:4.9.2"
+
+  implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.10.2")
+  implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
+}
