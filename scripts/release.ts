@@ -1125,6 +1125,24 @@ if (submit && iosArtifact) {
 
 const androidBundle = artifacts.find(({ output }) => output.endsWith(".aab"))
 
+// store steps after the uploads run on, so one store failing never skips the other's
+const failedSteps: string[] = []
+
+/**
+ * runs a store step, noting a failure instead of ending the release
+ *
+ * @param label what the step does, for the summary
+ * @param step the step
+ */
+const storeStep = (label: string, step: () => void) => {
+  try {
+    step()
+  } catch (error) {
+    console.error(`${label} failed: ${error instanceof Error ? error.message : String(error)}`)
+    failedSteps.push(label)
+  }
+}
+
 if (submit && androidBundle) {
   console.log(`Submitting Cooler v${version} to Google Play...`)
 
@@ -1137,7 +1155,9 @@ if (submit && androidBundle) {
     console.log("Testing release: the Google Play listing stays as is.")
   } else if (pushPlayListing) {
     console.log("Pushing the Google Play listing (metadata/android)...")
-    run("bun", ["scripts/play.ts", "listing"])
+    storeStep("Google Play listing (bun scripts/play.ts listing)", () =>
+      run("bun", ["scripts/play.ts", "listing"])
+    )
   } else {
     console.log(
       "The Google Play listing was not pushed. Push it on demand with " +
@@ -1158,11 +1178,24 @@ if (testing && iosArtifact) {
 if (review && !testing) {
   if (androidBundle) {
     console.log(`Promoting Cooler v${version} from Google Play internal testing to production...`)
-    run("bun", ["scripts/play.ts", "promote", "--to", "production"])
+    storeStep("Google Play production promotion (bun scripts/play.ts promote --to production)", () =>
+      run("bun", ["scripts/play.ts", "promote", "--to", "production"])
+    )
   }
 
   if (iosArtifact) {
     console.log(`Sending Cooler v${version} to TestFlight testers and App Store review...`)
-    run("bun", ["scripts/review-ios.ts", iosArtifact.output])
+    storeStep(`App Store review (bun scripts/review-ios.ts ${iosArtifact.output})`, () =>
+      run("bun", ["scripts/review-ios.ts", iosArtifact.output])
+    )
   }
+}
+
+if (failedSteps.length) {
+  console.error(
+    `\nThese store steps failed, the rest of the release went through. Re-run them once fixed:\n${failedSteps
+      .map((step) => `  - ${step}`)
+      .join("\n")}`
+  )
+  process.exit(1)
 }
