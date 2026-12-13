@@ -17,6 +17,7 @@ import java.net.SocketAddress
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
 import javax.net.SocketFactory
 
 /** options for reaching a server through cloudflare access, like `cloudflared access ssh` */
@@ -27,13 +28,34 @@ class CloudflareTunnelException(val failure: SshException) : IOException(failure
 
 /** websocket frames as a blocking stream, an empty chunk marks the end */
 private class FrameInputStream : InputStream() {
+  companion object {
+    /** most bytes waiting for sshj before the tunnel is dropped */
+    private const val LIMIT = 8L * 1024 * 1024
+  }
+
   private val chunks = LinkedBlockingQueue<ByteArray>()
+  private val queued = AtomicLong(0)
   private var current: ByteArray? = null
   private var offset = 0
   @Volatile private var ended = false
+  @Volatile private var overflowed = false
 
-  fun push(bytes: ByteArray) {
-    if (bytes.isNotEmpty()) chunks.put(bytes)
+  /**
+   * queue a frame for sshj
+   *
+   * @returns false once the backlog is too large, the stream then fails
+   */
+  fun push(bytes: ByteArray): Boolean {
+    if (bytes.isEmpty()) return true
+    if (overflowed) return false
+    if (queued.addAndGet(bytes.size.toLong()) > LIMIT) {
+      overflowed = true
+      chunks.clear()
+      end()
+      return false
+    }
+    chunks.put(bytes)
+    return true
   }
 
   fun end() {
@@ -43,11 +65,14 @@ private class FrameInputStream : InputStream() {
 
   private fun nextChunk(): ByteArray? {
     while (current == null || offset >= current!!.size) {
+      if (overflowed) throw IOException("The Cloudflare tunnel fell behind.")
       val chunk = chunks.take()
+      if (overflowed) throw IOException("The Cloudflare tunnel fell behind.")
       if (chunk.isEmpty()) {
         chunks.put(chunk)
         return null
       }
+      queued.addAndGet(-chunk.size.toLong())
       current = chunk
       offset = 0
     }
@@ -127,6 +152,9 @@ class CloudflareSocketFactory(private val proxy: CloudflareProxy, private val ti
   private val client = OkHttpClient.Builder()
     .readTimeout(0, TimeUnit.MILLISECONDS)
     .pingInterval(30, TimeUnit.SECONDS)
+    // a redirect would carry the access headers to another host, so the upgrade fails instead
+    .followRedirects(false)
+    .followSslRedirects(false)
     .build()
 
   override fun createSocket(): Socket {
@@ -146,9 +174,14 @@ class CloudflareSocketFactory(private val proxy: CloudflareProxy, private val ti
     val webSocket = client.newWebSocket(request, object : WebSocketListener() {
       override fun onOpen(webSocket: WebSocket, response: Response) = opened.countDown()
 
-      override fun onMessage(webSocket: WebSocket, bytes: ByteString) = input.push(bytes.toByteArray())
+      // a backlog sshj cannot keep up with fails the tunnel instead of growing without limit
+      override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+        if (!input.push(bytes.toByteArray())) webSocket.cancel()
+      }
 
-      override fun onMessage(webSocket: WebSocket, text: String) = input.push(text.toByteArray())
+      override fun onMessage(webSocket: WebSocket, text: String) {
+        if (!input.push(text.toByteArray())) webSocket.cancel()
+      }
 
       override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
         webSocket.close(1000, null)

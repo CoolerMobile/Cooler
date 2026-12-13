@@ -6,6 +6,7 @@ import net.schmizz.sshj.SSHClient
 import net.schmizz.sshj.common.Buffer
 import net.schmizz.sshj.common.DisconnectReason
 import net.schmizz.sshj.common.KeyType
+import net.schmizz.sshj.connection.ConnectionException
 import net.schmizz.sshj.connection.channel.Channel
 import net.schmizz.sshj.connection.channel.direct.Session
 import net.schmizz.sshj.transport.TransportException
@@ -28,8 +29,12 @@ import java.security.PublicKey
 import java.security.Security
 import java.util.Base64
 import java.util.UUID
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 /** a failure reported to javascript with a stable code */
 class SshException(code: String, message: String, cause: Throwable? = null) : CodedException(code, message, cause) {
@@ -40,8 +45,8 @@ class SshException(code: String, message: String, cause: Throwable? = null) : Co
     fun timeout(message: String, cause: Throwable? = null) = SshException("ERR_SSH_TIMEOUT", message, cause)
     fun session(message: String, cause: Throwable? = null) = SshException("ERR_SSH_SESSION", message, cause)
     fun exec(message: String, cause: Throwable? = null) = SshException("ERR_SSH_EXEC", message, cause)
-    fun hostKeyMismatch(fingerprint: String) =
-      SshException("ERR_SSH_HOST_KEY_MISMATCH", "The server's host key changed ($fingerprint).")
+    fun hostKeyMismatch(algorithm: String, fingerprint: String) =
+      SshException("ERR_SSH_HOST_KEY_MISMATCH", "The server's host key changed ($algorithm $fingerprint).")
   }
 }
 
@@ -93,7 +98,7 @@ private class HostKeyPin(private val expected: String?, private val algorithm: S
     return expected == null || expected == hostKey.fingerprint
   }
 
-  // negotiate the pinned key type, so the server presents the key that was pinned
+  // prefer the pinned key type, sshj still offers the other types after it so a changed key reaches verify
   override fun findExistingAlgorithms(hostname: String, port: Int): List<String> =
     if (expected != null && algorithm != null) listOf(algorithm) else emptyList()
 }
@@ -149,11 +154,16 @@ class OutputCoalescer(private val emit: (String, String) -> Unit) {
   private val stdout = StringBuilder()
   private val stderr = StringBuilder()
   private var scheduled = false
+  private var finished = false
+
+  /** held while draining and emitting, so a flush is never in flight when the stream ends */
+  private val emitLock = Any()
 
   fun append(stream: String, text: String) {
     val full: Boolean
     val schedule: Boolean
     synchronized(this) {
+      if (finished) return
       (if (stream == "stderr") stderr else stdout).append(text)
       full = stdout.length + stderr.length >= LIMIT
       schedule = !full && !scheduled
@@ -166,9 +176,28 @@ class OutputCoalescer(private val emit: (String, String) -> Unit) {
 
   /** send whatever is buffered now */
   fun flush() {
+    synchronized(emitLock) { drain() }
+  }
+
+  /**
+   * send whatever is buffered then end, later output is dropped
+   *
+   * @param onEnd called once after the last chunk went out
+   */
+  fun finish(onEnd: () -> Unit) {
+    synchronized(emitLock) {
+      drain()
+      synchronized(this) { finished = true }
+      onEnd()
+    }
+  }
+
+  /** must hold emitLock */
+  private fun drain() {
     val out: String
     val err: String
     synchronized(this) {
+      if (finished) return
       out = stdout.toString()
       err = stderr.toString()
       stdout.setLength(0)
@@ -247,7 +276,11 @@ class SshConnection private constructor(private val client: SSHClient, val hostK
       } catch (error: TransportException) {
         client.disconnectQuietly()
         if (error.disconnectReason == DisconnectReason.HOST_KEY_NOT_VERIFIABLE) {
-          throw SshException.hostKeyMismatch(pin.presented?.fingerprint ?: "unknown")
+          val presented = pin.presented
+          throw SshException.hostKeyMismatch(
+            presented?.algorithm?.takeIf { it.isNotEmpty() } ?: "unknown",
+            presented?.fingerprint ?: "unknown"
+          )
         }
         throw SshException.connect(
           if (proxy == null) {
@@ -337,22 +370,43 @@ class SshConnection private constructor(private val client: SSHClient, val hostK
     }
   }
 
-  /** read a stream to the end, keeping at most `limit` bytes */
-  private fun readCapped(input: InputStream, limit: Int, truncated: BooleanArray): ByteArray {
+  /**
+   * read a stream to the end, keeping only what fits the shared byte budget
+   *
+   * @param budget bytes left, shared with the other stream
+   * @param truncated set once anything is dropped
+   */
+  private fun readCapped(input: InputStream, budget: AtomicInteger, truncated: AtomicBoolean): ByteArray {
     val output = ByteArrayOutputStream()
     val chunk = ByteArray(READ_CHUNK)
     while (true) {
       val read = runCatching { input.read(chunk) }.getOrDefault(-1)
       if (read < 0) break
-      val room = limit - output.size()
-      if (room <= 0) {
-        truncated[0] = true
-        continue
-      }
-      output.write(chunk, 0, minOf(read, room))
-      if (read > room) truncated[0] = true
+      val room = reserve(budget, read)
+      if (room > 0) output.write(chunk, 0, room)
+      // past the cap the stream is still drained, so the command never stalls
+      if (read > room) truncated.set(true)
     }
     return output.toByteArray()
+  }
+
+  /** take up to `wanted` bytes from the budget, returns how many were taken */
+  private fun reserve(budget: AtomicInteger, wanted: Int): Int {
+    while (true) {
+      val left = budget.get()
+      val take = minOf(left, wanted)
+      if (take <= 0) return 0
+      if (budget.compareAndSet(left, left - take)) return take
+    }
+  }
+
+  /** whether sshj gave up waiting, it chains a timeout into its own error */
+  private fun isTimeout(error: Throwable): Boolean =
+    generateSequence(error) { it.cause }.take(8).any { it is TimeoutException }
+
+  /** close in the background, since sshj waits for the server to confirm */
+  private fun closeInBackground(session: Session) {
+    runCatching { readers.execute { runCatching { session.close() } } }
   }
 
   /**
@@ -364,6 +418,7 @@ class SshConnection private constructor(private val client: SSHClient, val hostK
    */
   fun exec(command: String, timeoutMs: Int, limit: Int): Map<String, Any?> {
     val session = startSession()
+    var timedOut = false
     try {
       val running = try {
         session.exec(command)
@@ -372,13 +427,21 @@ class SshConnection private constructor(private val client: SSHClient, val hostK
       }
 
       // both streams are drained at once, a full window on either would stall the command
-      val truncated = BooleanArray(1)
-      val stdout = readers.submit<ByteArray> { readCapped(running.inputStream, limit / 2, truncated) }
-      val stderr = readers.submit<ByteArray> { readCapped(running.errorStream, limit / 2, truncated) }
+      val budget = AtomicInteger(limit.coerceAtLeast(0))
+      val truncated = AtomicBoolean(false)
+      val stdout = readers.submit<ByteArray> { readCapped(running.inputStream, budget, truncated) }
+      val stderr = readers.submit<ByteArray> { readCapped(running.errorStream, budget, truncated) }
 
-      running.join(timeoutMs.coerceAtLeast(1_000).toLong(), TimeUnit.MILLISECONDS)
+      // sshj throws on expiry instead of returning
+      try {
+        running.join(timeoutMs.coerceAtLeast(1_000).toLong(), TimeUnit.MILLISECONDS)
+      } catch (error: ConnectionException) {
+        if (!isTimeout(error)) throw error
+        timedOut = true
+        throw SshException.timeout("The command timed out.", error)
+      }
       if (running.isOpen) {
-        runCatching { running.close() }
+        timedOut = true
         throw SshException.timeout("The command timed out.")
       }
 
@@ -386,10 +449,11 @@ class SshConnection private constructor(private val client: SSHClient, val hostK
         "stdout" to String(stdout.get(5, TimeUnit.SECONDS), Charsets.UTF_8),
         "stderr" to String(stderr.get(5, TimeUnit.SECONDS), Charsets.UTF_8),
         "exitCode" to running.exitStatus,
-        "truncated" to truncated[0],
+        "truncated" to truncated.get(),
       )
     } finally {
-      runCatching { session.close() }
+      // a timed out channel may never confirm the close, so the caller does not wait on it
+      if (timedOut) closeInBackground(session) else runCatching { session.close() }
     }
   }
 
@@ -425,15 +489,23 @@ class SshConnection private constructor(private val client: SSHClient, val hostK
       if (rest.isNotEmpty()) output.append(name, rest)
     }
 
-    readers.execute { pump(stderr, "stderr") }
+    val stderrDone = CountDownLatch(1)
+    readers.execute {
+      try {
+        pump(stderr, "stderr")
+      } finally {
+        stderrDone.countDown()
+      }
+    }
     readers.execute {
       pump(stdout, "stdout")
       runCatching { channel.join(5, TimeUnit.SECONDS) }
       val status = runCatching { exitStatus() }.getOrNull()
       runCatching { session.close() }
+      // closing the session ends stderr too, so this wait is short
+      runCatching { stderrDone.await(5, TimeUnit.SECONDS) }
       // everything buffered goes out before the end event
-      output.flush()
-      onEnd(status)
+      output.finish { onEnd(status) }
     }
   }
 
