@@ -324,6 +324,31 @@ export const metricSeries = (
 }
 
 /**
+ * whether a response holds samples of a type, an empty list is no data
+ *
+ * @param metrics metrics as received
+ * @param type metric type
+ *
+ * @returns true with at least one sample of the type
+ */
+export const hasTypeSamples = (
+  metrics: Partial<ServerMetrics>,
+  type: ServerMetricType
+): boolean => {
+  switch (type) {
+    case "cpu":
+    case "memory":
+      return (metrics[type]?.length ?? 0) > 0
+    case "disk":
+      return Object.values(metrics.disk ?? {}).some((series) => series.length > 0)
+    case "network":
+      return (metrics.network?.rx.length ?? 0) + (metrics.network?.tx.length ?? 0) > 0
+    case "load":
+      return Object.values(metrics.load ?? {}).some((series) => series.length > 0)
+  }
+}
+
+/**
  * whether any series holds a sample
  *
  * @param metrics history

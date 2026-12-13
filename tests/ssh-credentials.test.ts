@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, mock, test } from "bun:test"
-import { create } from "zustand"
+import { dataStore, dataStoreModule, INSTANCE, saved } from "./support/data-store"
 
 // the keychain, with switches to make writes or deletes fail
 const keychain = new Map<string, string>()
@@ -40,23 +40,7 @@ mock.module("@/lib/demo/runtime", () => ({
   demoCoolifyRequest: async () => ({}),
 }))
 
-const INSTANCE = "conn-1:server-a"
-// connection ids as saved on disk, which pruning waits for
-const saved = { serverIds: new Set(["conn-1"]) }
-const dataStore = create(() => ({
-  hasHydrated: true,
-  servers: [{ id: "conn-1", endpoint: "https://coolify.example.com" }],
-  instances: [
-    { id: INSTANCE, uuid: "server-a", connectionId: "conn-1" },
-    { id: "conn-1:node:a", uuid: "node:a", connectionId: "conn-1" },
-    { id: "conn-1:node_a", uuid: "node_a", connectionId: "conn-1" },
-  ],
-}))
-mock.module("@/lib/stores/data", () => ({
-  useDataStore: dataStore,
-  readSavedServerIds: async () => new Set(saved.serverIds),
-  saveDataStore: async () => undefined,
-}))
+mock.module("@/lib/stores/data", () => dataStoreModule)
 
 const { useSshHydration, useSshStore } = await import("@/lib/stores/ssh")
 const { readSshSecret, cleanupSshSecrets } = await import("@/lib/ssh/secrets")
@@ -456,7 +440,7 @@ describe("ssh credential record", () => {
 })
 
 describe("ssh credentials of removed connections", () => {
-  const connection = { id: "conn-1", endpoint: "https://coolify.example.com" }
+  const connection = { id: "conn-1", endpoint: "https://coolify.example.com", token: "t" }
 
   test("keys are only erased once the removal is on disk", async () => {
     await saveSshCredential(input())

@@ -3,6 +3,7 @@ import {
   CORE_SERVER_METRIC_TYPES,
   emptyServerMetrics,
   hasServerMetrics,
+  hasTypeSamples,
   mergeServerMetrics,
   requestSentinelSettings,
   requestServerMetrics,
@@ -68,6 +69,9 @@ export class ApiMetricsTransport implements MetricsTransport {
   private lastSuccessAt: number | null = null
   private failureCount = 0
   private running = false
+  /** bumped on every start and stop, a request from an older run never stands in for a newer one */
+  private generation = 0
+  private inflightGeneration = -1
 
   constructor(private readonly feed: FeedContext) {
     const { windowMinutes, refreshIntervalMs } = feed.config
@@ -79,6 +83,7 @@ export class ApiMetricsTransport implements MetricsTransport {
   }
 
   start() {
+    this.generation++
     this.running = true
     this.feed.setState({ source: "api", refreshIntervalMs: this.intervalMs })
 
@@ -88,15 +93,21 @@ export class ApiMetricsTransport implements MetricsTransport {
   }
 
   stop() {
+    this.generation++
     this.running = false
     this.clearTimer()
     this.controller?.abort()
   }
 
   refresh(): Promise<boolean> {
-    this.inflight ??= this.run().finally(() => {
-      this.inflight = null
-    })
+    // a request stop aborted never schedules the next tick, so a resumed run starts its own
+    if (!this.inflight || this.inflightGeneration !== this.generation) {
+      const run: Promise<boolean> = this.run().finally(() => {
+        if (this.inflight === run) this.inflight = null
+      })
+      this.inflight = run
+      this.inflightGeneration = this.generation
+    }
 
     return this.inflight
   }
@@ -214,6 +225,21 @@ export class ApiMetricsTransport implements MetricsTransport {
       if (!types.some((type) => next[type]))
         return await this.handleMissingMetrics(target, controller.signal)
 
+      // empty lists are no new usage, the samples on show only count as last known
+      const received = types.filter((type) => hasTypeSamples(next, type))
+      if (received.length === 0) {
+        const hasData = this.hasData()
+        this.feed.setState({
+          status: hasData ? "stale" : "loading",
+          error: hasData ? "Coolify sent no new samples." : null,
+          errorCode: null,
+          isRefreshing: false,
+          unavailableTypes: [...this.feed.config.types],
+        })
+        this.schedule(this.intervalMs)
+        return false
+      }
+
       const metrics = mergeServerMetrics(
         this.feed.getState().metrics,
         next,
@@ -230,7 +256,7 @@ export class ApiMetricsTransport implements MetricsTransport {
         updatedAt: Date.now(),
         isRefreshing: false,
         unavailableTypes: this.feed.config.types.filter(
-          (type) => !types.includes(type) || !next[type]
+          (type) => !received.includes(type)
         ),
       })
       this.schedule(this.intervalMs)
@@ -239,9 +265,11 @@ export class ApiMetricsTransport implements MetricsTransport {
       if (controller.signal.aborted) return false
       return await this.handleError(toServerMetricsError(error), target, types)
     } finally {
+      // a newer run may already be in flight, its state is left alone
+      const superseded = this.controller !== controller && this.controller !== null
       if (this.controller === controller) this.controller = null
       const current = this.feed.getState()
-      if (controller.signal.aborted && current.isRefreshing) {
+      if (controller.signal.aborted && !superseded && current.isRefreshing) {
         this.feed.setState({
           isRefreshing: false,
           status: current.status === "loading" ? "idle" : current.status,

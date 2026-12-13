@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test"
+import { dataStoreModule, INSTANCE } from "./support/data-store"
 
 /** what the fake ssh session answers */
 const remote = {
@@ -32,6 +33,10 @@ mock.module("@/lib/demo/runtime", () => ({
   demoCoolifyRequest: async () => ({}),
 }))
 
+mock.module("@/lib/stores/data", () => dataStoreModule)
+
+const { ApiMetricsTransport } =
+  await import("@/lib/hooks/servers/resources/api-transport")
 const { SshMetricsTransport } =
   await import("@/lib/hooks/servers/resources/ssh-transport")
 const { createState } = await import("@/lib/hooks/servers/resources/shared")
@@ -42,7 +47,10 @@ type ServerResourcesState =
   import("@/lib/hooks/servers/resources/shared").ServerResourcesState
 
 /** a feed that records what the transport does */
-const feedFor = (types: FeedContext["config"]["types"] = ["cpu"]) => {
+const feedFor = (
+  types: FeedContext["config"]["types"] = ["cpu"],
+  instanceId = "conn:a"
+) => {
   let state: ServerResourcesState = createState()
   const changes: Partial<ServerResourcesState>[] = []
   const feed = {
@@ -50,7 +58,7 @@ const feedFor = (types: FeedContext["config"]["types"] = ["cpu"]) => {
     changes,
     context: {
       config: {
-        instanceId: "conn:a",
+        instanceId,
         types,
         windowMinutes: 5,
         refreshIntervalMs: 60_000,
@@ -186,5 +194,67 @@ describe("coolify requests", () => {
     })
     caller.abort()
     await expect(request).rejects.toThrow()
+  })
+})
+
+describe("api metrics transport", () => {
+  const realFetch = globalThis.fetch
+  const json = (body: unknown) =>
+    new Response(JSON.stringify(body), {
+      headers: { "content-type": "application/json" },
+    })
+  const samples = () => json({ cpu: [[Date.now() - 1_000, 42]] })
+
+  afterEach(() => {
+    globalThis.fetch = realFetch
+  })
+
+  test("a feed resumed before an aborted request settles keeps polling", async () => {
+    let calls = 0
+    let releaseFirst: () => void = () => undefined
+    globalThis.fetch = (() => {
+      calls++
+      // the first request outlives its abort, like a slow network stack
+      if (calls === 1)
+        return new Promise<Response>((resolve) => {
+          releaseFirst = () => resolve(samples())
+        })
+      return Promise.resolve(samples())
+    }) as unknown as typeof fetch
+
+    const feed = feedFor(["cpu"], INSTANCE)
+    const transport = new ApiMetricsTransport(feed.context)
+    transport.start()
+    await settle()
+    expect(calls).toBe(1)
+
+    transport.stop()
+    transport.start()
+    await settle()
+    await settle()
+    expect(calls).toBe(2)
+    expect(feed.state().status).toBe("live")
+
+    releaseFirst()
+    await settle()
+    expect(feed.state().status).toBe("live")
+    transport.stop()
+  })
+
+  test("an update with empty lists is not reported as live", async () => {
+    let body: unknown = { cpu: [[Date.now() - 1_000, 42]] }
+    globalThis.fetch = (() => Promise.resolve(json(body))) as unknown as typeof fetch
+
+    const feed = feedFor(["cpu"], INSTANCE)
+    const transport = new ApiMetricsTransport(feed.context)
+    expect(await transport.refresh()).toBe(true)
+    const updatedAt = feed.state().updatedAt
+
+    body = { cpu: [] }
+    expect(await transport.refresh()).toBe(false)
+    expect(feed.state().status).toBe("stale")
+    expect(feed.state().updatedAt).toBe(updatedAt)
+    expect(feed.state().unavailableTypes).toEqual(["cpu"])
+    transport.stop()
   })
 })
