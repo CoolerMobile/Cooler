@@ -74,10 +74,10 @@ const InfraToolbar = ({
       </Stack.Toolbar.Menu>
       <Stack.Toolbar.Menu title="Ordering" icon={toolbarIcon("sort")}>
         <Stack.Toolbar.MenuAction isOn={order === "ascending"} onPress={() => onOrderChange("ascending")}>
-          Name: A–Z
+          Name: A-Z
         </Stack.Toolbar.MenuAction>
         <Stack.Toolbar.MenuAction isOn={order === "descending"} onPress={() => onOrderChange("descending")}>
-          Name: Z–A
+          Name: Z-A
         </Stack.Toolbar.MenuAction>
       </Stack.Toolbar.Menu>
     </Stack.Toolbar.Menu>
