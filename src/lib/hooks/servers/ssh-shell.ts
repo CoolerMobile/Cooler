@@ -171,9 +171,12 @@ export const useSshShell = (
       sessionRef.current = session
 
       const terminal = terminalRef.current
+      // an end can be replayed before the shell call returns, the shell is then already gone
+      let ended = false
       const shell = await session.shell(terminal.cols, terminal.rows, {
         onData: print,
         onEnd: () => {
+          ended = true
           if (attempt !== attemptRef.current) return
           shellRef.current = null
           sessionRef.current?.release()
@@ -182,7 +185,7 @@ export const useSshShell = (
           print(notice("\r\n[Connection closed]"))
         },
       })
-      if (attempt !== attemptRef.current) {
+      if (attempt !== attemptRef.current || ended) {
         shell.stop()
         return
       }
