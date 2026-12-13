@@ -36,6 +36,9 @@ const SENTINEL_SETTINGS_TTL_MS = 30_000
 const OPTIONAL_TYPES_RETRY_MS = 10 * MINUTE_MS
 const UNSUPPORTED_RECHECK_MS = 30 * MINUTE_MS
 
+// the shortest wait after a 429, whatever its retry hint says
+const MIN_RATE_LIMIT_DELAY_MS = 10_000
+
 const UNSUPPORTED_MESSAGE = "Live metrics need SSH access or Coolify 4.8 or newer."
 
 type Target = { connection: ServerData; instance: Instance }
@@ -265,7 +268,16 @@ export class ApiMetricsTransport implements MetricsTransport {
     target: Target,
     signal: AbortSignal
   ): Promise<boolean> {
-    const settings = await this.sentinelSettings(target, signal).catch(() => null)
+    let settings: SentinelSettings | null = null
+    try {
+      settings = await this.sentinelSettings(target, signal)
+    } catch (error) {
+      if (signal.aborted) return false
+      // a rate limit applies to the whole connection, anything else only leaves the settings unknown
+      const classified = toServerMetricsError(error)
+      if (classified.kind === "rate-limited")
+        return this.rateLimited(classified, target.connection)
+    }
     if (signal.aborted) return false
 
     if (settings?.isMetricsEnabled === false) {
@@ -322,14 +334,8 @@ export class ApiMetricsTransport implements MetricsTransport {
         }
         return this.fail(error)
 
-      case "rate-limited": {
-        const delay = error.retryAfterMs ?? MAX_FAILURE_DELAY_MS
-        rateLimitedUntil.set(
-          connection.id,
-          Math.max(rateLimitedUntil.get(connection.id) ?? 0, now + delay)
-        )
-        return this.fail(error, delay)
-      }
+      case "rate-limited":
+        return this.rateLimited(error, connection)
 
       // retrying cannot fix these, a manual refresh can still try again
       case "unauthorized":
@@ -347,6 +353,27 @@ export class ApiMetricsTransport implements MetricsTransport {
       default:
         return this.fail(error)
     }
+  }
+
+  /**
+   * hold every feed of the connection until coolify allows requests again
+   *
+   * a zero or expired hint still waits a moment, so a server that keeps
+   * answering 429 is never polled at network speed
+   *
+   * @param error rate limit error with its retry hint
+   * @param connection connection that was limited
+   */
+  private rateLimited(error: ServerMetricsError, connection: ServerData): false {
+    const delay = Math.max(
+      MIN_RATE_LIMIT_DELAY_MS,
+      error.retryAfterMs ?? MAX_FAILURE_DELAY_MS
+    )
+    rateLimitedUntil.set(
+      connection.id,
+      Math.max(rateLimitedUntil.get(connection.id) ?? 0, Date.now() + delay)
+    )
+    return this.fail(error, delay)
   }
 
   private fail(error: ServerMetricsError, delayMs?: number): false {

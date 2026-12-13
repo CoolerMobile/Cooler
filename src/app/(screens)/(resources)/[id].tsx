@@ -121,6 +121,17 @@ const memoryLabel = (bytes: number | null | undefined): string | null => {
 const percentLabel = (value: number | null) => (value === null ? "--" : `${Math.round(value)}%`)
 
 /**
+ * usage as shown above its bar, telling apart a value the server stopped reporting
+ *
+ * @param value percent, null when unknown
+ * @param unavailable whether the latest update lacked this value
+ */
+const usageLabel = (value: number | null, unavailable: boolean) => {
+  if (!unavailable) return percentLabel(value)
+  return value === null ? "Unavailable" : `${percentLabel(value)}, last known`
+}
+
+/**
  * usage as its bar takes it
  *
  * @param value percent, null when unknown
@@ -396,7 +407,7 @@ export default function ResourceScreen() {
   }
 
   // where the usage comes from, or why there is none
-  const { usage, hardware } = serverResources
+  const { usage, hardware, unavailableTypes } = serverResources
   const resourcesFooter = (() => {
     const { status, source, error, refreshIntervalMs } = serverResources
     if (status === "idle" || status === "loading") return "Loading usage..."
@@ -462,7 +473,7 @@ export default function ResourceScreen() {
               title="CPU Usage"
               subtitle={
                 <NativeForm.View className="flex flex-row items-center justify-between">
-                  <Text className="text-muted-foreground">{percentLabel(usage.cpu)}</Text>
+                  <Text className="text-muted-foreground">{usageLabel(usage.cpu, unavailableTypes.includes("cpu"))}</Text>
                   {cpuHardware ? <Text className="text-muted-foreground">{mask(cpuHardware)}</Text> : null}
                 </NativeForm.View>
               }>
@@ -474,7 +485,7 @@ export default function ResourceScreen() {
               title="RAM Usage"
               subtitle={
                 <NativeForm.View className="flex flex-row items-center justify-between">
-                  <Text className="text-muted-foreground">{percentLabel(usage.memory)}</Text>
+                  <Text className="text-muted-foreground">{usageLabel(usage.memory, unavailableTypes.includes("memory"))}</Text>
                   {memoryHardware ? <Text className="text-muted-foreground">{mask(memoryHardware)}</Text> : null}
                 </NativeForm.View>
               }>

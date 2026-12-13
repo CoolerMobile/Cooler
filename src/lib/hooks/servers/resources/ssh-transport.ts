@@ -1,4 +1,5 @@
 import {
+  emptyServerMetrics,
   hasServerMetrics,
   mergeServerMetrics,
   rootMount,
@@ -33,6 +34,9 @@ const MIN_SAMPLE_INTERVAL_MS = 1_000
 const HISTORY_TIMEOUT_MS = 30_000
 
 const HARDWARE_TIMEOUT_MS = 10_000
+
+// failures in a row, with nothing loaded yet, before the coolify api stands in
+const FAILURES_BEFORE_FALLBACK = 2
 
 // retrying cannot fix these until the user changes the credential
 const PERMANENT_FAILURES: readonly SshErrorKind[] = [
@@ -197,8 +201,9 @@ export class SshMetricsTransport implements MetricsTransport {
       return false
     }
 
+    // sentinel answers with empty lists before it collected anything, which is no history yet
     const history = parseSentinelHistory(output, types)
-    if (!types.some((type) => history[type])) {
+    if (!hasServerMetrics({ ...emptyServerMetrics(), ...history })) {
       this.feed.setState({ historyIssue: "failed" })
       return false
     }
@@ -250,6 +255,9 @@ export class SshMetricsTransport implements MetricsTransport {
       { ...sample, diskMount: this.diskMount ?? sample.diskMount },
       types
     )
+    // a first block only sets the baseline for rates, it carries no requested value yet
+    if (!hasServerMetrics({ ...emptyServerMetrics(), ...update })) return
+
     const metrics = mergeServerMetrics(
       this.feed.getState().metrics,
       update,
@@ -293,7 +301,16 @@ export class SshMetricsTransport implements MetricsTransport {
       isRefreshing: false,
     })
 
-    if (PERMANENT_FAILURES.includes(error.code) || !this.feed.isActive()) return
+    if (!this.feed.isActive()) return
+
+    // ssh that cannot supply usage hands over to the coolify api, the credential stays saved
+    if (
+      PERMANENT_FAILURES.includes(error.code) ||
+      (!this.hasData() && this.failureCount >= FAILURES_BEFORE_FALLBACK)
+    ) {
+      this.feed.fallBack()
+      return
+    }
 
     const generation = this.generation
     this.retryTimer = setTimeout(

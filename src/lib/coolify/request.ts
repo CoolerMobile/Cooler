@@ -12,7 +12,7 @@ const DEFAULT_TIMEOUT_MS = 15_000
  *
  * @param server saved coolify connection
  * @param path path below /api/v1, with any query
- * @param options abort signal and timeout
+ * @param options abort signal and deadline, the deadline applies with or without a signal
  *
  * @returns the response body
  */
@@ -26,15 +26,26 @@ export const coolifyGet = async <T>(
 ): Promise<T> => {
   if (isDemoServer(server)) return demoCoolifyRequest<T>(server, path, { signal })
 
-  return ofetch<T>(`${server.endpoint}/${API_PREFIX}/${path}`, {
-    cache: "no-store",
-    headers: {
-      Authorization: `Bearer ${server.token}`,
-      "Cache-Control": "no-cache",
-      Pragma: "no-cache",
-    },
-    retry: 0,
-    signal,
-    timeout: timeoutMs,
-  })
+  // ofetch skips its own timeout when a signal is passed, so the deadline is enforced here
+  const deadline = new AbortController()
+  const timer = setTimeout(() => deadline.abort(), timeoutMs)
+  const forwardAbort = () => deadline.abort()
+  if (signal?.aborted) deadline.abort()
+  else signal?.addEventListener("abort", forwardAbort, { once: true })
+
+  try {
+    return await ofetch<T>(`${server.endpoint}/${API_PREFIX}/${path}`, {
+      cache: "no-store",
+      headers: {
+        Authorization: `Bearer ${server.token}`,
+        "Cache-Control": "no-cache",
+        Pragma: "no-cache",
+      },
+      retry: 0,
+      signal: deadline.signal,
+    })
+  } finally {
+    clearTimeout(timer)
+    signal?.removeEventListener("abort", forwardAbort)
+  }
 }

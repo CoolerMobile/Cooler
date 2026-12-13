@@ -67,6 +67,8 @@ export type FeedContext = {
   setState: (patch: Partial<ServerResourcesState>) => void
   /** whether updates should keep running */
   isActive: () => boolean
+  /** the transport cannot supply usage for this server, another source takes over */
+  fallBack: () => void
 }
 
 /** a way of receiving samples for a feed */

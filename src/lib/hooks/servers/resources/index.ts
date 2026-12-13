@@ -9,7 +9,7 @@ import {
 } from "@/lib/coolify/metrics"
 import { isSshAvailable } from "@/lib/ssh/client"
 import { onSshCredentialChange } from "@/lib/ssh/credentials"
-import { useSshStore } from "@/lib/stores/ssh"
+import { useSshHydration, useSshStore } from "@/lib/stores/ssh"
 import type {
   MetricPoint,
   MetricStats,
@@ -64,9 +64,21 @@ const IDLE_STATE = createState()
 const clampWindow = (minutes: number): number =>
   Number.isFinite(minutes) ? Math.max(1, Math.round(minutes)) : DEFAULT_WINDOW_MINUTES
 
-/** ssh when the server has a credential and the build can use it, the coolify api otherwise */
-const preferredSource = (instanceId: string): ServerResourcesSource =>
-  isSshAvailable() && useSshStore.getState().credentials[instanceId] ? "ssh" : "api"
+/**
+ * where a server's ssh credential points
+ *
+ * samples and hardware read from one target are never mixed with another's
+ *
+ * @param instanceId scoped coolify server id
+ *
+ * @returns target key, null without a credential
+ */
+const sshTarget = (instanceId: string): string | null => {
+  const credential = useSshStore.getState().credentials[instanceId]
+  return credential
+    ? `${credential.host}:${credential.port}|${credential.proxy?.hostname ?? ""}`
+    : null
+}
 
 /**
  * one live metrics stream for a server
@@ -85,6 +97,10 @@ class ServerResourcesFeed {
   private unsubscribeCredentials: (() => void) | null = null
   private unsubscribeHydration: (() => void) | null = null
   private lastUsedAt = Date.now()
+  /** ssh target the current samples came from */
+  private dataTarget: string | null = null
+  /** ssh target that could not supply usage, the coolify api stands in until it changes */
+  private unusableTarget: string | null = null
 
   constructor(
     readonly config: FeedConfig,
@@ -100,6 +116,7 @@ class ServerResourcesFeed {
       getState: () => this.state,
       setState: (patch) => this.setState(patch),
       isActive: () => this.isActive,
+      fallBack: () => this.fallBack(),
     }
   }
 
@@ -164,10 +181,37 @@ class ServerResourcesFeed {
     for (const listener of this.listeners) listener()
   }
 
+  /** ssh when the server has a usable credential and the build can use it, the coolify api otherwise */
+  private preferredSource(): ServerResourcesSource {
+    const target = sshTarget(this.config.instanceId)
+    if (!isSshAvailable() || target === null || target === this.unusableTarget)
+      return "api"
+    return "ssh"
+  }
+
+  /** stop using ssh for the current target, it cannot supply usage */
+  private fallBack() {
+    const target = sshTarget(this.config.instanceId)
+    if (!target || this.transport?.source !== "ssh") return
+
+    this.unusableTarget = target
+    this.transport.stop()
+    this.transport = null
+    this.resume()
+  }
+
   /** the transport for the current credential, replacing one of the wrong kind */
   private currentTransport(): MetricsTransport {
-    const source = preferredSource(this.config.instanceId)
+    const source = this.preferredSource()
     if (this.transport?.source === source) return this.transport
+
+    // samples of a previous ssh target belong to another machine
+    if (source === "ssh") {
+      const target = sshTarget(this.config.instanceId)
+      if (this.dataTarget !== null && this.dataTarget !== target)
+        this.state = createState()
+      this.dataTarget = target
+    }
 
     this.transport?.stop()
     this.transport =
@@ -181,13 +225,16 @@ class ServerResourcesFeed {
   private start() {
     this.appIsActive = AppState.currentState === "active"
     this.appStateSubscription = AppState.addEventListener("change", this.onAppStateChange)
+    // ssh gets another chance each time the feed starts
+    this.unusableTarget = null
 
-    // switch source when ssh is set up or removed while the feed runs
+    // switch source when ssh is set up, changed or removed while the feed runs
     this.unsubscribeCredentials = onSshCredentialChange((instanceId) => {
-      if (instanceId !== this.config.instanceId || !this.isActive) return
+      if (instanceId !== this.config.instanceId) return
+      this.unusableTarget = null
       this.transport?.stop()
       this.transport = null
-      this.resume()
+      if (this.isActive) this.resume()
     })
 
     this.resume()
@@ -207,9 +254,10 @@ class ServerResourcesFeed {
   private resume() {
     if (!this.isActive) return
 
-    if (!useSshStore.getState().hasHydrated) {
-      this.unsubscribeHydration ??= useSshStore.subscribe((state) => {
-        if (!state.hasHydrated) return
+    // a failed load leaves no credential, so the coolify api runs
+    if (useSshHydration.getState().status === "loading") {
+      this.unsubscribeHydration ??= useSshHydration.subscribe(({ status }) => {
+        if (status === "loading") return
         this.unsubscribeHydration?.()
         this.unsubscribeHydration = null
         this.resume()

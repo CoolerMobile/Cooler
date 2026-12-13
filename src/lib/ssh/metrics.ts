@@ -170,7 +170,10 @@ export const parseSentinelHistory = (
       const byMount = new Map<string, Record<string, unknown>[]>()
       for (const row of rows) {
         const mount = typeof row.mount === "string" ? row.mount : ""
-        byMount.set(mount, [...(byMount.get(mount) ?? []), row])
+        // appended in place, a long window can hold tens of thousands of rows
+        const mountRows = byMount.get(mount)
+        if (mountRows) mountRows.push(row)
+        else byMount.set(mount, [row])
       }
       metrics.disk = Object.fromEntries(
         [...byMount].map(([mount, mountRows]) => [
