@@ -5,6 +5,6 @@
   "tabWidth": 2,
   "bracketSameLine": true,
   "trailingComma": "es5",
-  "printWidth": 110,
+  "printWidth": 90,
   "plugins": ["prettier-plugin-tailwindcss"]
 }
