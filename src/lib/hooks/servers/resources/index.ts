@@ -44,6 +44,9 @@ const DEFAULT_WINDOW_MINUTES = 5
 
 const IDLE_FEED_TTL_MS = 10 * MINUTE_MS
 
+// how long a new origin's loading and errors are held back while the previous samples stay on show
+const FRESH_ORIGIN_GRACE_MS = 90_000
+
 // an ssh target that could not supply usage is retried after this long, opening the screen again does not
 const UNUSABLE_TARGET_COOLDOWN_MS = 5 * MINUTE_MS
 
@@ -115,8 +118,10 @@ class ServerResourcesFeed {
   private dataOrigin: string | null = null
   /** ssh target that could not supply usage, the coolify api stands in until it changes */
   private unusable: { target: string; until: number } | null = null
+  private sshRetryTimer: ReturnType<typeof setTimeout> | null = null
   /** samples on show came from the previous origin, the new one starts its history from nothing */
   private freshOrigin = false
+  private freshSince = 0
 
   constructor(
     readonly config: FeedConfig,
@@ -194,12 +199,25 @@ class ServerResourcesFeed {
    *
    * @returns whether fresh samples were received
    */
-  refresh = (): Promise<boolean> => this.currentTransport().refresh()
+  refresh = (): Promise<boolean> => {
+    const previous = this.transport
+    const transport = this.currentTransport()
+    // a refresh that switched sources keeps an active feed live with the new one
+    if (transport !== previous && this.isActive) transport.start()
+    return transport.refresh()
+  }
 
   private setState(patch: Partial<ServerResourcesState>) {
     // the new origin's first samples replace what was on show
     if (patch.metrics) this.freshOrigin = false
-    this.state = { ...this.state, ...patch }
+
+    // while the previous samples stay on show, the new origin's loading and errors wait a while
+    let applied = patch
+    if (this.freshOrigin && Date.now() - this.freshSince < FRESH_ORIGIN_GRACE_MS) {
+      const { status: _status, error: _error, errorCode: _errorCode, ...rest } = patch
+      applied = rest
+    }
+    this.state = { ...this.state, ...applied }
     for (const listener of this.listeners) listener()
   }
 
@@ -226,8 +244,32 @@ class ServerResourcesFeed {
     this.resume()
   }
 
-  /** what the feed holds, so another feed can start from it */
-  seed(): FeedSeed {
+  /** give ssh another chance once its cool down passes, the api transport never asks */
+  private armSshRetry() {
+    if (this.sshRetryTimer || !this.unusable || !this.isActive) return
+    if (Date.now() >= this.unusable.until) return
+    const wait = Math.max(0, this.unusable.until - Date.now())
+    this.sshRetryTimer = setTimeout(() => {
+      this.sshRetryTimer = null
+      if (!this.isActive) return
+      this.transport?.stop()
+      this.transport = null
+      this.resume()
+    }, wait)
+  }
+
+  private clearSshRetry() {
+    if (this.sshRetryTimer) clearTimeout(this.sshRetryTimer)
+    this.sshRetryTimer = null
+  }
+
+  /**
+   * what the feed holds, so another feed can start from it
+   *
+   * @returns samples with their origin, nothing while the samples on show belong to a previous origin
+   */
+  seed(): FeedSeed | undefined {
+    if (this.freshOrigin || !hasServerMetrics(this.state.metrics)) return undefined
     return { metrics: this.state.metrics, origin: this.dataOrigin }
   }
 
@@ -245,6 +287,7 @@ class ServerResourcesFeed {
     // the previous origin's samples stay on show until the new one has its own, its hardware does not
     if (originChanged) {
       this.freshOrigin = true
+      this.freshSince = Date.now()
       this.state = { ...this.state, hardware: null }
     }
     this.dataOrigin = origin
@@ -266,6 +309,7 @@ class ServerResourcesFeed {
       if (instanceId !== this.config.instanceId) return
       // a changed credential gets another chance right away
       this.unusable = null
+      this.clearSshRetry()
       this.transport?.stop()
       this.transport = null
       if (this.isActive) this.resume()
@@ -276,6 +320,7 @@ class ServerResourcesFeed {
 
   private stop() {
     this.transport?.stop()
+    this.clearSshRetry()
     this.appStateSubscription?.remove()
     this.appStateSubscription = null
     this.unsubscribeCredentials?.()
@@ -300,14 +345,18 @@ class ServerResourcesFeed {
     }
 
     this.currentTransport().start()
+    this.armSshRetry()
   }
 
   private onAppStateChange = (nextState: AppStateStatus) => {
     const wasActive = this.appIsActive
     this.appIsActive = nextState === "active"
 
-    if (!this.appIsActive) this.transport?.stop()
-    else if (!wasActive) this.resume()
+    if (!this.appIsActive) {
+      this.transport?.stop()
+      // no wake ups in the background, resuming arms it again
+      this.clearSshRetry()
+    } else if (!wasActive) this.resume()
   }
 }
 
@@ -339,7 +388,7 @@ const getFeed = (config: FeedConfig): ServerResourcesFeed => {
     (feed) =>
       feed.config.instanceId === config.instanceId &&
       feed.config.types.join(",") === config.types.join(",") &&
-      hasServerMetrics(feed.getState().metrics)
+      feed.seed() !== undefined
   )
   const feed = new ServerResourcesFeed(config, sibling?.seed())
   feeds.set(key, feed)
