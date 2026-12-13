@@ -30,11 +30,14 @@ import java.security.Security
 import java.util.Base64
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 
 /** a failure reported to javascript with a stable code */
 class SshException(code: String, message: String, cause: Throwable? = null) : CodedException(code, message, cause) {
@@ -413,17 +416,45 @@ class SshConnection private constructor(private val client: SSHClient, val hostK
    * run a command and collect its output
    *
    * @param command shell command
-   * @param timeoutMs time before the channel is closed
+   * @param timeoutMs time before the channel is closed, opening it included
    * @param limit output cap in bytes, shared by stdout and stderr
    */
   fun exec(command: String, timeoutMs: Int, limit: Int): Map<String, Any?> {
-    val session = startSession()
+    // one deadline covers opening the channel, the exec request and the command
+    val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs.coerceAtLeast(1_000).toLong())
+    val opened = AtomicReference<Session?>(null)
+    val abandoned = AtomicBoolean(false)
+
+    // sshj waits on the connection wide timeout during setup, so it runs here and is bounded below
+    val setup = try {
+      readers.submit<Session.Command> {
+        val session = startSession()
+        opened.set(session)
+        // the caller gave up before seeing this session, so it is closed here
+        if (abandoned.get()) {
+          runCatching { session.close() }
+          throw SshException.timeout("The command timed out.")
+        }
+        try {
+          session.exec(command)
+        } catch (error: Exception) {
+          throw SshException.exec("The server refused to run the command.", error)
+        }
+      }
+    } catch (error: RejectedExecutionException) {
+      throw SshException.session("The SSH connection is closed.", error)
+    }
+
     var timedOut = false
     try {
       val running = try {
-        session.exec(command)
-      } catch (error: Exception) {
-        throw SshException.exec("The server refused to run the command.", error)
+        setup.get(remainingMs(deadline), TimeUnit.MILLISECONDS)
+      } catch (error: TimeoutException) {
+        timedOut = true
+        throw SshException.timeout("The command timed out.", error)
+      } catch (error: ExecutionException) {
+        val cause = error.cause
+        throw if (cause is SshException) cause else SshException.exec("The server refused to run the command.", cause ?: error)
       }
 
       // both streams are drained at once, a full window on either would stall the command
@@ -434,7 +465,7 @@ class SshConnection private constructor(private val client: SSHClient, val hostK
 
       // sshj throws on expiry instead of returning
       try {
-        running.join(timeoutMs.coerceAtLeast(1_000).toLong(), TimeUnit.MILLISECONDS)
+        running.join(remainingMs(deadline), TimeUnit.MILLISECONDS)
       } catch (error: ConnectionException) {
         if (!isTimeout(error)) throw error
         timedOut = true
@@ -452,10 +483,19 @@ class SshConnection private constructor(private val client: SSHClient, val hostK
         "truncated" to truncated.get(),
       )
     } finally {
+      // set before reading the session, so a setup still running closes its own
+      abandoned.set(true)
+      val session = opened.get()
       // a timed out channel may never confirm the close, so the caller does not wait on it
-      if (timedOut) closeInBackground(session) else runCatching { session.close() }
+      if (session != null) {
+        if (timedOut) closeInBackground(session) else runCatching { session.close() }
+      }
     }
   }
+
+  /** time left before the deadline, at least 1ms since sshj treats 0 as no limit */
+  private fun remainingMs(deadline: Long): Long =
+    TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime()).coerceAtLeast(1)
 
   /**
    * forward a channel's output until it ends
