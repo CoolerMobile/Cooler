@@ -1,0 +1,39 @@
+// addresses coolify uses for the server it runs on, unreachable from a phone
+const LOCAL_ADDRESSES = ["host.docker.internal", "localhost", "127.0.0.1", "::1", ""]
+
+/**
+ * address to reach a server at from the phone
+ *
+ * coolify's own host is stored as a docker internal name, so the coolify
+ * dashboard's host name is used instead
+ *
+ * @param ip address coolify reports
+ * @param endpoint coolify dashboard url
+ *
+ * @returns host name or address
+ */
+export const sshHostFor = (ip: string, endpoint: string): string => {
+  const host = ip.trim()
+  if (!LOCAL_ADDRESSES.includes(host.toLowerCase())) return host
+
+  try {
+    return new URL(endpoint).hostname
+  } catch {
+    return host
+  }
+}
+
+/**
+ * normalize a cloudflare hostname
+ *
+ * accepts what users copy from `cloudflared access ssh --hostname` or a url
+ *
+ * @param hostname typed hostname
+ *
+ * @returns bare host name
+ */
+export const cloudflareHostname = (hostname: string): string =>
+  hostname
+    .trim()
+    .replace(/^[a-z]+:\/\//i, "")
+    .replace(/[/?#].*$/, "")
