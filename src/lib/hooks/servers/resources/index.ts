@@ -44,6 +44,9 @@ const DEFAULT_WINDOW_MINUTES = 5
 
 const IDLE_FEED_TTL_MS = 10 * MINUTE_MS
 
+// an ssh target that could not supply usage is retried after this long, opening the screen again does not
+const UNUSABLE_TARGET_COOLDOWN_MS = 5 * MINUTE_MS
+
 export type ServerResourcesOptions = {
   /** starts or pauses live updates without unmounting the consumer */
   enabled?: boolean
@@ -79,8 +82,12 @@ const sshTarget = (instanceId: string): string | null => {
   return credential ? sshDestination(credential) : null
 }
 
-/** samples another feed already holds, with the ssh target they came from */
-type FeedSeed = { metrics: ServerMetrics; target: string | null }
+/**
+ * samples another feed already holds, with where they came from
+ *
+ * `origin` is `ssh:<destination>` or `api`, null before anything was read
+ */
+type FeedSeed = { metrics: ServerMetrics; origin: string | null }
 
 /**
  * one live metrics stream for a server
@@ -99,10 +106,17 @@ class ServerResourcesFeed {
   private unsubscribeCredentials: (() => void) | null = null
   private unsubscribeHydration: (() => void) | null = null
   private lastUsedAt = Date.now()
-  /** ssh target the current samples came from */
-  private dataTarget: string | null = null
+  /**
+   * where the current samples and hardware came from, `ssh:<destination>` or `api`
+   *
+   * an ssh address the user typed is not known to be the machine coolify
+   * reports on, so samples of one origin never mix with another's
+   */
+  private dataOrigin: string | null = null
   /** ssh target that could not supply usage, the coolify api stands in until it changes */
-  private unusableTarget: string | null = null
+  private unusable: { target: string; until: number } | null = null
+  /** samples on show came from the previous origin, the new one starts its history from nothing */
+  private freshOrigin = false
 
   constructor(
     readonly config: FeedConfig,
@@ -112,12 +126,14 @@ class ServerResourcesFeed {
     this.state = seed
       ? createState(mergeServerMetrics(emptyServerMetrics(), seed.metrics, windowMs))
       : IDLE_STATE
-    // seeded samples keep their target, so a changed one still starts over
-    this.dataTarget = seed?.target ?? null
+    // seeded samples keep their origin, so a different one still starts over
+    this.dataOrigin = seed?.origin ?? null
     this.context = {
       config,
       windowMs,
-      getState: () => this.state,
+      // a new origin's transport never builds on the previous origin's samples
+      getState: () =>
+        this.freshOrigin ? { ...this.state, metrics: emptyServerMetrics() } : this.state,
       setState: (patch) => this.setState(patch),
       isActive: () => this.isActive,
       fallBack: () => this.fallBack(),
@@ -181,6 +197,8 @@ class ServerResourcesFeed {
   refresh = (): Promise<boolean> => this.currentTransport().refresh()
 
   private setState(patch: Partial<ServerResourcesState>) {
+    // the new origin's first samples replace what was on show
+    if (patch.metrics) this.freshOrigin = false
     this.state = { ...this.state, ...patch }
     for (const listener of this.listeners) listener()
   }
@@ -188,7 +206,11 @@ class ServerResourcesFeed {
   /** ssh when the server has a usable credential and the build can use it, the coolify api otherwise */
   private preferredSource(): ServerResourcesSource {
     const target = sshTarget(this.config.instanceId)
-    if (!isSshAvailable() || target === null || target === this.unusableTarget)
+    if (
+      !isSshAvailable() ||
+      target === null ||
+      (this.unusable?.target === target && Date.now() < this.unusable.until)
+    )
       return "api"
     return "ssh"
   }
@@ -198,7 +220,7 @@ class ServerResourcesFeed {
     const target = sshTarget(this.config.instanceId)
     if (!target || this.transport?.source !== "ssh") return
 
-    this.unusableTarget = target
+    this.unusable = { target, until: Date.now() + UNUSABLE_TARGET_COOLDOWN_MS }
     this.transport.stop()
     this.transport = null
     this.resume()
@@ -206,23 +228,26 @@ class ServerResourcesFeed {
 
   /** what the feed holds, so another feed can start from it */
   seed(): FeedSeed {
-    return { metrics: this.state.metrics, target: this.dataTarget }
+    return { metrics: this.state.metrics, origin: this.dataOrigin }
   }
 
   /**
    * the transport for the current credential, replacing one of the wrong kind
-   * or one kept from a different ssh target
+   * or one kept from a different origin
    */
   private currentTransport(): MetricsTransport {
     const source = this.preferredSource()
-    const target = source === "ssh" ? sshTarget(this.config.instanceId) : null
-    // samples and hardware of a previous ssh target belong to another machine
-    const targetChanged =
-      source === "ssh" && this.dataTarget !== null && this.dataTarget !== target
-    if (this.transport?.source === source && !targetChanged) return this.transport
+    const origin = source === "ssh" ? `ssh:${sshTarget(this.config.instanceId)}` : "api"
+    // samples and hardware of another origin may belong to another machine
+    const originChanged = this.dataOrigin !== null && this.dataOrigin !== origin
+    if (this.transport?.source === source && !originChanged) return this.transport
 
-    if (targetChanged) this.state = createState()
-    if (source === "ssh") this.dataTarget = target
+    // the previous origin's samples stay on show until the new one has its own, its hardware does not
+    if (originChanged) {
+      this.freshOrigin = true
+      this.state = { ...this.state, hardware: null }
+    }
+    this.dataOrigin = origin
 
     this.transport?.stop()
     this.transport =
@@ -236,13 +261,11 @@ class ServerResourcesFeed {
   private start() {
     this.appIsActive = AppState.currentState === "active"
     this.appStateSubscription = AppState.addEventListener("change", this.onAppStateChange)
-    // ssh gets another chance each time the feed starts
-    this.unusableTarget = null
-
     // switch source when ssh is set up, changed or removed while the feed runs
     this.unsubscribeCredentials = onSshCredentialChange((instanceId) => {
       if (instanceId !== this.config.instanceId) return
-      this.unusableTarget = null
+      // a changed credential gets another chance right away
+      this.unusable = null
       this.transport?.stop()
       this.transport = null
       if (this.isActive) this.resume()
