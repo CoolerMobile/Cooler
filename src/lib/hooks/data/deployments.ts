@@ -1,4 +1,13 @@
 import { demoCoolifyRequest, isDemoServer } from "@/lib/demo/runtime"
+import {
+  ACTIVE_POLL_INTERVAL_MS,
+  deploymentPollBackoff,
+  errorStatus,
+  needsFastDeploymentPolling,
+  nextDeploymentPollDelay,
+  settleDeploymentRequests,
+  type DeploymentPollOutcome,
+} from "@/lib/deployments/polling"
 import type { ServerData } from "@/lib/hooks/servers/connection"
 import { createLocalNotification } from "@/lib/hooks/notifications"
 import { useAccountStore } from "@/lib/stores/account"
@@ -7,12 +16,11 @@ import { useDeploymentStore } from "@/lib/stores/deployments"
 import type { Deployment, DeploymentStatus, DeploymentTrigger } from "@/lib/types/deployment"
 import type { Resource } from "@/lib/types/coolify"
 import { FetchError, ofetch } from "ofetch"
-import { useCallback, useEffect } from "react"
+import { useEffect } from "react"
 import { AppState } from "react-native"
 
 const API_PREFIX = "api/v1"
 const REQUEST_TIMEOUT_MS = 15_000
-const ACTIVE_REFRESH_INTERVAL_MS = 7_500
 const HISTORY_TAKE = 20
 
 type CoolifyDeployment = {
@@ -180,20 +188,30 @@ const resourceForActiveDeployment = (raw: CoolifyDeployment, resources: Resource
   )
 }
 
-const loadServerDeployments = async (server: ServerData, resources: Resource[]): Promise<Deployment[]> => {
+const loadServerDeployments = async (
+  server: ServerData,
+  resources: Resource[],
+  failures: unknown[] = []
+): Promise<Deployment[]> => {
   const connectionResources = resources.filter(
     (resource) => resource.connectionId === server.id && resource.type === "application"
   )
 
-  const [activeResponse, ...historyResponses] = await Promise.all([
+  // history stays best effort but its errors still feed the poll backoff
+  const [activeResponse, historyResponses] = await settleDeploymentRequests<
+    unknown,
+    DeploymentHistoryResponse
+  >(
     deploymentRequest<unknown>(server, "deployments"),
-    ...connectionResources.map((resource) =>
+    connectionResources.map((resource) =>
       deploymentRequest<DeploymentHistoryResponse>(
         server,
         `deployments/applications/${encodeURIComponent(resource.uuid)}?skip=0&take=${HISTORY_TAKE}`
-      ).catch(() => ({ deployments: [] }))
+      )
     ),
-  ])
+    { deployments: [] },
+    failures
+  )
 
   const active = asDeploymentArray(activeResponse)
     .map((item) => normalizeDeployment(item, server, resourceForActiveDeployment(item, connectionResources)))
@@ -239,12 +257,17 @@ const loadWatchedDeployment = async (deploymentId: string): Promise<Deployment> 
   return deployment
 }
 
-let refreshPromise: Promise<void> | null = null
+let refreshPromise: Promise<DeploymentPollOutcome> | null = null
 
-export const refreshDeployments = async ({ showRefreshIndicator = false } = {}): Promise<void> => {
+/**
+ * reload the deployment list for every coolify connection
+ *
+ * @returns errors met on the way so pollers can back off
+ */
+const reloadDeployments = async ({ showRefreshIndicator = false } = {}): Promise<DeploymentPollOutcome> => {
   if (refreshPromise) return refreshPromise
 
-  refreshPromise = (async () => {
+  refreshPromise = (async (): Promise<DeploymentPollOutcome> => {
     const deploymentStore = useDeploymentStore.getState()
     const { servers, resources } = useDataStore.getState()
     deploymentStore.setRequestState({
@@ -256,14 +279,16 @@ export const refreshDeployments = async ({ showRefreshIndicator = false } = {}):
     if (servers.length === 0) {
       deploymentStore.setDeployments([])
       deploymentStore.setRequestState({ isLoading: false, isRefreshing: false })
-      return
+      return { errors: [], failedAll: false }
     }
 
+    const errors: unknown[] = []
     const results = await Promise.allSettled(
       servers.map((server) =>
         loadServerDeployments(
           server,
-          resources.filter((resource) => resource.connectionId === server.id)
+          resources.filter((resource) => resource.connectionId === server.id),
+          errors
         )
       )
     )
@@ -271,6 +296,7 @@ export const refreshDeployments = async ({ showRefreshIndicator = false } = {}):
     const activeResults = results.filter((_, index) => activeServerIds.has(servers[index].id))
     const deployments = activeResults.flatMap((result) => (result.status === "fulfilled" ? result.value : []))
     const failedCount = activeResults.filter((result) => result.status === "rejected").length
+    for (const result of activeResults) if (result.status === "rejected") errors.push(result.reason)
 
     deploymentStore.setDeployments(deployments.sort((a, b) => b.createdAt - a.createdAt))
     deploymentStore.setRequestState({
@@ -283,11 +309,17 @@ export const refreshDeployments = async ({ showRefreshIndicator = false } = {}):
             ? `${failedCount} Coolify connection${failedCount === 1 ? "" : "s"} could not be refreshed.`
             : null,
     })
+
+    return { errors, failedAll: activeResults.length > 0 && failedCount === activeResults.length }
   })().finally(() => {
     refreshPromise = null
   })
 
   return refreshPromise
+}
+
+export const refreshDeployments = async (options: { showRefreshIndicator?: boolean } = {}): Promise<void> => {
+  await reloadDeployments(options)
 }
 
 const serverForDeployment = (deployment: Deployment): ServerData => {
@@ -346,22 +378,33 @@ export const deploymentErrorMessage = (error: unknown): string => {
   return error instanceof Error ? error.message : "The deployment action could not be completed."
 }
 
-let refreshAndNotifyPromise: Promise<number> | null = null
+export type DeploymentNotifyOutcome = DeploymentPollOutcome & { notificationCount: number }
+
+let refreshAndNotifyPromise: Promise<DeploymentNotifyOutcome> | null = null
 
 /** Refreshes deployments and delivers locally generated completion notifications. */
-export const refreshDeploymentsAndNotify = async (): Promise<number> => {
+export const refreshDeploymentsAndNotify = async (): Promise<DeploymentNotifyOutcome> => {
   if (refreshAndNotifyPromise) return refreshAndNotifyPromise
 
-  refreshAndNotifyPromise = (async () => {
-    await refreshDeployments()
+  refreshAndNotifyPromise = (async (): Promise<DeploymentNotifyOutcome> => {
+    const { errors, failedAll } = await reloadDeployments()
     const state = useDeploymentStore.getState()
-    const watchedResults = await Promise.allSettled(state.watchedDeploymentIds.map(loadWatchedDeployment))
+    const watchedIds = state.watchedDeploymentIds
+    const watchedResults = await Promise.allSettled(watchedIds.map(loadWatchedDeployment))
     const deploymentsById = new Map(state.deployments.map((deployment) => [deployment.id, deployment]))
 
-    for (const result of watchedResults) {
-      if (result.status === "fulfilled") deploymentsById.set(result.value.id, result.value)
-      else console.error("[deployments] watched deployment refresh failed:", result.reason)
-    }
+    watchedResults.forEach((result, index) => {
+      if (result.status === "fulfilled") {
+        deploymentsById.set(result.value.id, result.value)
+        return
+      }
+
+      errors.push(result.reason)
+      console.error("[deployments] watched deployment refresh failed:", result.reason)
+
+      // coolify no longer knows this deployment so it can never finish
+      if (errorStatus(result.reason) === 404) state.unwatchDeployment(watchedIds[index])
+    })
 
     const activeServerIds = new Set(useDataStore.getState().servers.map((server) => server.id))
     state.setDeployments(
@@ -376,14 +419,18 @@ export const refreshDeploymentsAndNotify = async (): Promise<number> => {
     const signedIn = useAccountStore.getState().session !== null
 
     for (const deployment of deploymentsById.values()) {
-      if (signedIn) break
-
       const isFinished = ["success", "failed", "cancelled"].includes(deployment.status)
       const currentWatches = useDeploymentStore.getState().watchedDeploymentIds
       const serverStillExists = useDataStore
         .getState()
         .servers.some((server) => server.id === deployment.connectionId)
       if (!isFinished || !serverStillExists || !currentWatches.includes(deployment.id)) continue
+
+      // the bridge already notified so drop the watch or it keeps fast polling alive
+      if (signedIn) {
+        state.unwatchDeployment(deployment.id)
+        continue
+      }
 
       try {
         await createLocalNotification({
@@ -419,7 +466,7 @@ export const refreshDeploymentsAndNotify = async (): Promise<number> => {
       }
     }
 
-    return notificationCount
+    return { errors, failedAll, notificationCount }
   })().finally(() => {
     refreshAndNotifyPromise = null
   })
@@ -427,21 +474,89 @@ export const refreshDeploymentsAndNotify = async (): Promise<number> => {
   return refreshAndNotifyPromise
 }
 
-/** Polls while the app is active and delivers requested completion notifications. */
+/** foreground poll backoff shared by every monitor mount in this process */
+const pollBackoff = { failureCount: 0, retryAfterMs: null as number | null, blockedUntil: 0 }
+
+/** Polls while the app is active, quickly only while a deployment is live or watched. */
 export const useDeploymentMonitor = () => {
-  const refreshAndNotify = useCallback(refreshDeploymentsAndNotify, [])
+  const hasHydrated = useDataStore((state) => state.hasHydrated)
+  const servers = useDataStore((state) => state.servers)
 
   useEffect(() => {
-    void refreshAndNotify()
-    const interval = setInterval(() => {
-      if (AppState.currentState === "active") void refreshAndNotify()
-    }, ACTIVE_REFRESH_INTERVAL_MS)
-    const subscription = AppState.addEventListener("change", (nextState) => {
-      if (nextState === "active") void refreshAndNotify()
-    })
-    return () => {
-      clearInterval(interval)
-      subscription.remove()
+    if (!hasHydrated) return
+
+    let cancelled = false
+    let polling = false
+    let timeout: ReturnType<typeof setTimeout> | undefined
+    let dueAt = 0
+
+    const schedule = (delay: number) => {
+      if (timeout) clearTimeout(timeout)
+      dueAt = Date.now() + delay
+      timeout = setTimeout(() => void poll(), delay)
     }
-  }, [refreshAndNotify])
+
+    const poll = async () => {
+      if (timeout) clearTimeout(timeout)
+      timeout = undefined
+      if (cancelled || polling || AppState.currentState !== "active") return
+
+      polling = true
+      const outcome = await refreshDeploymentsAndNotify().catch((error: unknown): DeploymentPollOutcome => ({
+        errors: [error],
+        failedAll: true,
+      }))
+      polling = false
+
+      const { failed, retryAfterMs } = deploymentPollBackoff(outcome)
+      pollBackoff.failureCount = failed ? pollBackoff.failureCount + 1 : 0
+      pollBackoff.retryAfterMs = failed ? retryAfterMs : null
+
+      const { deployments, watchedDeploymentIds } = useDeploymentStore.getState()
+      const delay = nextDeploymentPollDelay({
+        isUrgent: needsFastDeploymentPolling(deployments, watchedDeploymentIds),
+        failureCount: pollBackoff.failureCount,
+        retryAfterMs: pollBackoff.retryAfterMs,
+      })
+      pollBackoff.blockedUntil = failed ? Date.now() + delay : 0
+
+      // a backgrounded app resumes from the app state listener instead
+      if (!cancelled && AppState.currentState === "active") schedule(delay)
+    }
+
+    /** poll now unless a backoff is still running */
+    const resume = () => {
+      const wait = pollBackoff.blockedUntil - Date.now()
+      if (wait > 0) schedule(wait)
+      else void poll()
+    }
+
+    resume()
+
+    const appStateSubscription = AppState.addEventListener("change", (nextState) => {
+      if (nextState === "background" && timeout) {
+        clearTimeout(timeout)
+        timeout = undefined
+      } else if (nextState === "active" && !timeout) {
+        resume()
+      }
+    })
+
+    // a new live or watched deployment switches an idle schedule to the fast one
+    const unsubscribe = useDeploymentStore.subscribe((state, previous) => {
+      if (!timeout || polling || pollBackoff.blockedUntil > Date.now()) return
+      if (dueAt - Date.now() <= ACTIVE_POLL_INTERVAL_MS) return
+      if (needsFastDeploymentPolling(previous.deployments, previous.watchedDeploymentIds)) return
+      if (needsFastDeploymentPolling(state.deployments, state.watchedDeploymentIds)) {
+        schedule(ACTIVE_POLL_INTERVAL_MS)
+      }
+    })
+
+    return () => {
+      cancelled = true
+      if (timeout) clearTimeout(timeout)
+      appStateSubscription.remove()
+      unsubscribe()
+    }
+  }, [hasHydrated, servers])
 }

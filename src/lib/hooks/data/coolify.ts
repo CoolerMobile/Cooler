@@ -1,4 +1,5 @@
 import type { ServerData } from "@/lib/hooks/servers/connection"
+import { retryAfterMs } from "@/lib/coolify/rate-limit"
 import { normalizeResourceStatus } from "@/lib/coolify/status"
 import { demoCoolifyRequest, isDemoServer } from "@/lib/demo/runtime"
 import { useDataStore } from "@/lib/stores/data"
@@ -139,22 +140,6 @@ const coolifyId = (item: { id?: unknown; uuid?: unknown }, collectionName: strin
 
 const isEnabled = (value: unknown): boolean =>
   value !== false && value !== 0 && value !== "0" && value !== "false"
-
-const retryAfterMs = (headers: Headers, now = Date.now()): number | null => {
-  const retryAfter = headers.get("retry-after")
-  if (retryAfter) {
-    const seconds = Number(retryAfter)
-    if (Number.isFinite(seconds) && seconds >= 0) return seconds * 1_000
-
-    const retryAt = Date.parse(retryAfter)
-    if (Number.isFinite(retryAt)) return Math.max(0, retryAt - now)
-  }
-
-  const resetAtSeconds = Number(headers.get("x-ratelimit-reset"))
-  return Number.isFinite(resetAtSeconds) && resetAtSeconds > 0
-    ? Math.max(0, resetAtSeconds * 1_000 - now)
-    : null
-}
 
 const updateRateLimit = (connectionId: string, response: Response) => {
   const remainingHeader = response.headers.get("x-ratelimit-remaining")
