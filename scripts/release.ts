@@ -86,10 +86,11 @@ const usage = [
   "Release notes go with every store submission: the \"What's New\" is shown",
   "for review and must be confirmed before building, then becomes the TestFlight What to",
   "Test, the Google Play release notes and, with --push-metadata, the App Store What's",
-  "New. It reuses releaseNotes from store.config.json if edited since the last release,",
-  "else opencode drafts user-facing copy from the commits since the last stable release",
-  "(scripts/whats-new.ts; r at the prompt redrafts). Set WHATS_NEW_YES=1 to skip the",
-  "prompt (non-interactive).",
+  "New. It reuses releaseNotes from store.config.json if edited since the last release",
+  "(a `chore: update release notes` right after a stable release still counts as that",
+  "release's notes), else opencode drafts user-facing copy from the commits since the",
+  "last stable release (scripts/whats-new.ts; r at the prompt redrafts, k keeps the",
+  "existing notes). Set WHATS_NEW_YES=1 to skip the prompt (non-interactive).",
   "",
   "Store listings are pushed only on demand: add --push-metadata.",
   "For Android, the Google Play listing (metadata/android, fastlane supply layout) goes",
@@ -306,6 +307,34 @@ const latestStableTag = (end = "HEAD") =>
  */
 const lastStoreReleaseCommit = () =>
   run("git", ["log", "HEAD", "--format=%H", "--grep=^chore: release v[0-9]", "-n", "1"], true).trim() || undefined
+
+/**
+ * finds the last commit holding the notes of a shipped release
+ *
+ * that is the last stable release commit, or a later `chore: update release notes`
+ * that corrected the shipped notes. once a nightly of the next version is out,
+ * later note updates belong to the coming release instead (e.g. a nightly shipped
+ * for testing, whose notes the production release reuses)
+ *
+ * @returns {string | undefined} commit
+ */
+const lastShippedNotesCommit = (): string | undefined => {
+  const stable = lastStoreReleaseCommit()
+  if (!stable) return undefined
+
+  let shipped = stable
+  const later = run("git", ["log", `${stable}..HEAD`, "--reverse", "--format=%H%x09%s"], true)
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => line.split("\t"))
+
+  for (const [hash, subject] of later) {
+    if (/^chore: release nightly v[0-9]/.test(subject)) break
+    if (subject === "chore: update release notes") shipped = hash
+  }
+
+  return shipped
+}
 
 /**
  * lists the commits of a release as markdown
@@ -580,8 +609,8 @@ const reviewWhatsNew = (end = "HEAD"): { wroteStoreConfig: boolean } => {
   const range = reference ? `${reference}..${shortEnd}` : shortEnd
 
   // notes left over from the previous release are stale, only reuse edited ones;
-  // the release commit carries what that release shipped
-  const previousRelease = lastStoreReleaseCommit() ?? reference
+  // the release commit (or a correction made after it) carries what that release shipped
+  const previousRelease = lastShippedNotesCommit() ?? reference
   const previous = previousRelease ? releaseNotesAt(previousRelease, primaryLocale) : ""
 
   if (existing && existing !== previous) {
@@ -612,9 +641,10 @@ const reviewWhatsNew = (end = "HEAD"): { wroteStoreConfig: boolean } => {
       break
     }
 
-    const answer = (prompt(`Proceed with these release notes? ${generated ? "[y/N/r to redraft]" : "[y/N]"}`) ?? "")
-      .trim()
-      .toLowerCase()
+    // notes already in store.config.json can still be picked over a draft
+    const canKeep = generated && existing !== "" && existing !== notes
+    const choices = generated ? `[y/N/r to redraft${canKeep ? "/k to keep the existing notes" : ""}]` : "[y/N]"
+    const answer = (prompt(`Proceed with these release notes? ${choices}`) ?? "").trim().toLowerCase()
 
     if (answer === "y" || answer === "yes") {
       break
@@ -622,6 +652,13 @@ const reviewWhatsNew = (end = "HEAD"): { wroteStoreConfig: boolean } => {
 
     if (generated && (answer === "r" || answer === "redraft")) {
       ;({ notes, source } = draftWhatsNew(range))
+      continue
+    }
+
+    if (canKeep && (answer === "k" || answer === "keep")) {
+      notes = stripDashes(existing)
+      source = `existing store.config.json (${primaryLocale})`
+      generated = false
       continue
     }
 
