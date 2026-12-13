@@ -410,3 +410,36 @@ describe("sanitizePaste", () => {
     expect(sanitizePaste("one\r\ntwo\nthree")).toBe("one\rtwo\rthree")
   })
 })
+
+describe("characters split between writes", () => {
+  test("a utf16 pair split across two writes stays one character", () => {
+    const terminal = new TerminalEmulator(10, 2)
+    terminal.write("ab\ud83d")
+    terminal.write("\ude00cd")
+    const cells = terminal.snapshot().lines[0].cells
+    expect(cells.slice(0, 5).map((cell) => cell.char)).toEqual(["a", "b", "😀", "c", "d"])
+  })
+})
+
+describe("a new shell session", () => {
+  test("leaves the modes of a shell that dropped inside a full screen program", () => {
+    const terminal = new TerminalEmulator(20, 6)
+    terminal.write("$ ls\r\nold output\r\n")
+    // vim style: alternate screen, scroll region, app cursor keys, bracketed paste, color
+    terminal.write("\x1b[?1049h\x1b[2;4r\x1b[?1h\x1b[?2004h\x1b[?25l\x1b[31m")
+
+    terminal.startSession()
+    terminal.write("new")
+
+    const snapshot = terminal.snapshot()
+    expect(snapshot.alternateScreen).toBe(false)
+    expect(snapshot.cursorVisible).toBe(true)
+    expect(terminal.applicationCursorKeys).toBe(false)
+    expect(terminal.bracketedPaste).toBe(false)
+    const text = snapshot.lines.map((line) => lineText(line))
+    // the old output stays, new output is not confined to the old scroll region
+    expect(text).toContain("old output")
+    const newLine = snapshot.lines.find((line) => lineText(line).startsWith("new"))
+    expect(newLine?.cells[0].style.fg).toBeNull()
+  })
+})

@@ -152,6 +152,8 @@ export class TerminalEmulator {
   private savedMain: Cursor | null = null
 
   private state: "ground" | "escape" | "csi" | "osc" | "charset" = "ground"
+  /** first half of a utf16 pair whose second half is in the next write */
+  private pendingHigh = ""
   private sequence = ""
   private oscEscape = false
 
@@ -230,13 +232,50 @@ export class TerminalEmulator {
    * @param data decoded text, escape sequences may span calls
    */
   write(data: string) {
+    // a utf16 pair split between writes is joined again, it is one character
+    let text = this.pendingHigh ? this.pendingHigh + data : data
+    this.pendingHigh = ""
+    const last = text.charCodeAt(text.length - 1)
+    if (last >= 0xd800 && last <= 0xdbff) {
+      this.pendingHigh = text[text.length - 1]
+      text = text.slice(0, -1)
+    }
+    if (!text) return
+
     try {
-      this.apply(data)
+      this.apply(text)
     } catch (error) {
       // a sequence the emulator mishandles drops the rest of its chunk, it never takes the app down
       console.warn("[ssh] terminal output could not be applied:", error)
       this.recover()
     }
+  }
+
+  /**
+   * forget the modes a previous shell left behind, keeping its output
+   *
+   * a shell that dropped inside vim or another full screen program leaves the
+   * alternate screen, a scroll region and key modes behind, which a new login
+   * shell must not inherit
+   */
+  startSession() {
+    // leaving the alternate screen puts the cursor back where the main screen had it
+    if (this.alternate) this.setAlternateScreen(false, true)
+    this.style = DEFAULT_STYLE
+    this.scrollTop = 0
+    this.scrollBottom = this.rows - 1
+    this.applicationCursorKeys = false
+    this.bracketedPaste = false
+    this.cursorVisible = true
+    this.autowrap = true
+    this.wrapPending = false
+    this.saved = null
+    this.savedMain = null
+    this.state = "ground"
+    this.sequence = ""
+    this.oscEscape = false
+    this.pendingHigh = ""
+    this.version++
   }
 
   /** start over in a known state after output could not be applied */

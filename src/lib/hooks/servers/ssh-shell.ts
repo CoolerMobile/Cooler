@@ -25,6 +25,14 @@ const FLOOD_FRAME_INTERVAL_MS = 100
 const MAX_BACKLOG_CHARS = 8 * 1024 * 1024
 const KEPT_BACKLOG_CHARS = 1024 * 1024
 
+/**
+ * marks where a new shell starts in the queued output
+ *
+ * the terminal forgets the previous shell's modes there, after that shell's
+ * remaining output was applied
+ */
+const SESSION_START = Symbol("session start")
+
 // output applied at once, small enough that one piece never overruns the budget by much
 const SLICE_CHARS = 4 * 1024
 
@@ -75,7 +83,7 @@ export const useSshShell = (
   statusRef.current = status
 
   // output waiting to be applied, oldest first, and its size
-  const pendingRef = useRef<string[]>([])
+  const pendingRef = useRef<(string | typeof SESSION_START)[]>([])
   const pendingCharsRef = useRef(0)
   const lastFrameAtRef = useRef(0)
 
@@ -96,8 +104,17 @@ export const useSshShell = (
     const startedAt = performance.now()
     while (pending.length > 0 && performance.now() - startedAt < budget) {
       const chunk = pending[0]
-      const piece = chunk.length > SLICE_CHARS ? chunk.slice(0, SLICE_CHARS) : chunk
-      if (piece.length < chunk.length) pending[0] = chunk.slice(SLICE_CHARS)
+      if (chunk === SESSION_START) {
+        pending.shift()
+        terminal.startSession()
+        continue
+      }
+      // a slice never ends between the two halves of a utf16 pair
+      let cut = Math.min(chunk.length, SLICE_CHARS)
+      const before = chunk.charCodeAt(cut - 1)
+      if (cut < chunk.length && before >= 0xd800 && before <= 0xdbff) cut--
+      const piece = cut < chunk.length ? chunk.slice(0, cut) : chunk
+      if (piece.length < chunk.length) pending[0] = chunk.slice(cut)
       else pending.shift()
       pendingCharsRef.current -= piece.length
 
@@ -128,11 +145,20 @@ export const useSshShell = (
 
       if (pendingCharsRef.current > MAX_BACKLOG_CHARS) {
         // keeps the newest output, which is what the screen ends up showing anyway
-        const queued = pendingRef.current.join("")
+        const queue = pendingRef.current
+        // output of a previous shell is dropped first, the start of the new one is kept
+        const startAt = queue.lastIndexOf(SESSION_START)
+        const queued = queue
+          .slice(startAt + 1)
+          .filter((item): item is string => typeof item === "string")
+          .join("")
         const kept = queued.slice(-KEPT_BACKLOG_CHARS)
-        const skippedMb = ((queued.length - kept.length) / 1024 / 1024).toFixed(1)
+        const skippedMb = ((pendingCharsRef.current - kept.length) / 1024 / 1024).toFixed(
+          1
+        )
         const skipped = `\r\n\x1b[0;2m[Skipped ${skippedMb} MB of output to keep up]\x1b[0m\r\n`
-        pendingRef.current = [skipped, kept]
+        pendingRef.current =
+          startAt >= 0 ? [SESSION_START, skipped, kept] : [skipped, kept]
         pendingCharsRef.current = skipped.length + kept.length
       }
       frameRef.current ??= requestAnimationFrame(pump)
@@ -162,6 +188,9 @@ export const useSshShell = (
       onReply: (data) => void shellRef.current?.write(data).catch(() => {}),
     })
     terminalRef.current.resize(current.cols, current.rows)
+    // a new shell starts with default modes once the old one's output is applied, that output stays readable
+    pendingRef.current.push(SESSION_START)
+    frameRef.current ??= requestAnimationFrame(pump)
 
     setStatus("connecting")
     setError(null)
