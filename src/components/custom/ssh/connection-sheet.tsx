@@ -4,7 +4,7 @@ import { cloudflareHostname } from "@/lib/ssh/address"
 import type { SshCredentialInput, SshSettingsInput } from "@/lib/ssh/credentials"
 import type { SshCredential } from "@/lib/types/ssh"
 import * as Clipboard from "expo-clipboard"
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 
 type ProxyType = "none" | "cloudflare"
 
@@ -40,7 +40,10 @@ export function ConnectionSheet({
   onRemove,
 }: ConnectionSheetProps) {
   const statusColors = useStatusColors()
-  const isSetup = credential === null
+  // set when the sheet opens, a setup whose check failed stays in setup with its key and passphrase
+  const [isSetup, setIsSetup] = useState(credential === null)
+  const credentialRef = useRef(credential)
+  credentialRef.current = credential
 
   // fields are uncontrolled native inputs, these mirror what was typed
   const [host, setHost] = useState("")
@@ -59,6 +62,8 @@ export function ConnectionSheet({
   // start from the saved settings, or blank ones, every time the sheet opens
   useEffect(() => {
     if (!open) return
+    const credential = credentialRef.current
+    setIsSetup(credential === null)
     setHost(credential?.host ?? "")
     setPort(String(credential?.port ?? 22))
     setUsername(credential?.username ?? "root")
@@ -70,7 +75,7 @@ export function ConnectionSheet({
     setPassphrase("")
     setValidation(null)
     setRevision((current) => current + 1)
-  }, [credential, open])
+  }, [open])
 
   // a saved token secret only carries over to the same tunnel and token id
   const keepsSecret =
