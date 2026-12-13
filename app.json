@@ -99,6 +99,14 @@
         {
           "ios": {
             "enableSceneSupport": true
+          },
+          "android": {
+            "packagingOptions": {
+              "pickFirst": [
+                "META-INF/LICENSE.md",
+                "META-INF/versions/9/OSGI-INF/MANIFEST.MF"
+              ]
+            }
           }
         }
       ],
