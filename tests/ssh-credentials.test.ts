@@ -41,16 +41,21 @@ mock.module("@/lib/demo/runtime", () => ({
 }))
 
 const INSTANCE = "conn-1:server-a"
+// connection ids as saved on disk, which pruning waits for
+const saved = { serverIds: new Set(["conn-1"]) }
+const dataStore = create(() => ({
+  hasHydrated: true,
+  servers: [{ id: "conn-1", endpoint: "https://coolify.example.com" }],
+  instances: [
+    { id: INSTANCE, uuid: "server-a", connectionId: "conn-1" },
+    { id: "conn-1:node:a", uuid: "node:a", connectionId: "conn-1" },
+    { id: "conn-1:node_a", uuid: "node_a", connectionId: "conn-1" },
+  ],
+}))
 mock.module("@/lib/stores/data", () => ({
-  useDataStore: create(() => ({
-    hasHydrated: true,
-    servers: [{ id: "conn-1", endpoint: "https://coolify.example.com" }],
-    instances: [
-      { id: INSTANCE, uuid: "server-a", connectionId: "conn-1" },
-      { id: "conn-1:node:a", uuid: "node:a", connectionId: "conn-1" },
-      { id: "conn-1:node_a", uuid: "node_a", connectionId: "conn-1" },
-    ],
-  })),
+  useDataStore: dataStore,
+  readSavedServerIds: async () => new Set(saved.serverIds),
+  saveDataStore: async () => undefined,
 }))
 
 const { useSshHydration, useSshStore } = await import("@/lib/stores/ssh")
@@ -382,13 +387,11 @@ describe("ssh credential record", () => {
     failures.set = /^store:/
 
     await expect(
-      useSshStore
-        .getState()
-        .pinHostKey(INSTANCE, {
-          algorithm: "ssh-ed25519",
-          fingerprint: "SHA256:x",
-          pinnedAt: 1,
-        })
+      useSshStore.getState().pinHostKey(INSTANCE, {
+        algorithm: "ssh-ed25519",
+        fingerprint: "SHA256:x",
+        pinnedAt: 1,
+      })
     ).rejects.toThrow()
     expect(credential().hostKey).toBeNull()
     expect(stored()[INSTANCE].hostKey).toBeNull()
@@ -449,5 +452,70 @@ describe("ssh credential record", () => {
     )
     expect([...keychain.keys()].filter((key) => key.startsWith("ssh-key."))).toEqual([])
     expect((await secretOf())?.privateKey).toBe(`${KEY}new`)
+  })
+})
+
+describe("ssh credentials of removed connections", () => {
+  const connection = { id: "conn-1", endpoint: "https://coolify.example.com" }
+
+  test("keys are only erased once the removal is on disk", async () => {
+    await saveSshCredential(input())
+
+    // gone from memory, still saved: nothing is erased yet
+    dataStore.setState({ servers: [] })
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(credential()).toBeDefined()
+    expect((await secretOf())?.privateKey).toBe(KEY)
+
+    // the removal reached the disk, the next check erases the key
+    saved.serverIds = new Set()
+    dataStore.setState({ servers: [] })
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(credential()).toBeUndefined()
+
+    saved.serverIds = new Set(["conn-1"])
+    dataStore.setState({ servers: [connection] })
+  })
+
+  test("removing a connection erases its keys before reporting", async () => {
+    const { removeSshCredentialsForConnection } = await import("@/lib/ssh/credentials")
+    await saveSshCredential(input())
+    await saveSshCredential(input({ instanceId: "conn-1:node:a" }))
+
+    await removeSshCredentialsForConnection("conn-1")
+    expect(useSshStore.getState().credentials).toEqual({})
+  })
+})
+
+describe("trusting a presented key", () => {
+  test("is refused once the settings changed since the key was presented", async () => {
+    const { trustSshHostKey } = await import("@/lib/ssh/credentials")
+    await saveSshCredential(input())
+    const presentedTo = credential()
+    await updateSshSettings(INSTANCE, {
+      host: "198.51.100.7",
+      port: 22,
+      username: "root",
+    })
+
+    await expect(
+      trustSshHostKey(
+        INSTANCE,
+        { algorithm: "ssh-ed25519", fingerprint: "SHA256:a" },
+        presentedTo
+      )
+    ).rejects.toThrow("Connect again")
+    expect(credential().hostKey).toBeNull()
+  })
+
+  test("is saved while the settings are unchanged", async () => {
+    const { trustSshHostKey } = await import("@/lib/ssh/credentials")
+    await saveSshCredential(input())
+    await trustSshHostKey(
+      INSTANCE,
+      { algorithm: "ssh-ed25519", fingerprint: "SHA256:a" },
+      credential()
+    )
+    expect(credential().hostKey?.fingerprint).toBe("SHA256:a")
   })
 })

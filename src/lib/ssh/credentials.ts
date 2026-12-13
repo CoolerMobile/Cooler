@@ -13,7 +13,7 @@ import {
   retireSshSecret,
   writeSshSecret,
 } from "@/lib/ssh/secrets"
-import { useDataStore } from "@/lib/stores/data"
+import { readSavedServerIds, useDataStore } from "@/lib/stores/data"
 import { useSshHydration, useSshStore } from "@/lib/stores/ssh"
 import type { Instance } from "@/lib/types/coolify"
 import type { SshCredential, SshHostKey } from "@/lib/types/ssh"
@@ -339,16 +339,19 @@ export const isSshCredentialRemoving = (instanceId: string): boolean =>
  *
  * @param instanceId scoped coolify server id
  * @param hostKey key to trust
+ * @param presentedTo the credential whose connection presented the key, it is only trusted for that one
  */
 export const trustSshHostKey = async (
   instanceId: string,
-  hostKey: SshHostKey
+  hostKey: SshHostKey,
+  presentedTo?: SshCredential
 ): Promise<void> => {
   // reported as trusted only once it is on disk, a restart must not bring the old key back
+  let pinned: boolean
   try {
-    await useSshStore
+    pinned = await useSshStore
       .getState()
-      .pinHostKey(instanceId, { ...hostKey, pinnedAt: Date.now() })
+      .pinHostKey(instanceId, { ...hostKey, pinnedAt: Date.now() }, presentedTo)
   } catch (error) {
     throw error instanceof SshError
       ? error
@@ -357,6 +360,12 @@ export const trustSshHostKey = async (
           "Could not save the new host key. Try again."
         )
   }
+  // the settings changed since the key was presented, it may belong to another server
+  if (!pinned)
+    throw new SshError(
+      "ERR_SSH_HOST_KEY_MISMATCH",
+      "The connection settings changed since this key was presented. Connect again to check it."
+    )
   notify(instanceId)
 }
 
@@ -452,13 +461,38 @@ export const importCoolifySshCredential = async (
 }
 
 let cleanedUp = false
+let pruning = false
+let pruneRetry: ReturnType<typeof setTimeout> | null = null
+let pruneRetries = 0
+
+// how long until a removal that is not on disk yet is checked again, and how often
+const PRUNE_RETRY_MS = 2_000
+const MAX_PRUNE_RETRIES = 15
+
+/**
+ * forget every ssh credential of a coolify connection, deleting their keys
+ *
+ * @param connectionId removed coolify connection
+ */
+export const removeSshCredentialsForConnection = async (
+  connectionId: string
+): Promise<void> => {
+  const ids = Object.values(useSshStore.getState().credentials)
+    .filter((credential) => credential.connectionId === connectionId)
+    .map((credential) => credential.instanceId)
+  const results = await Promise.allSettled(ids.map((id) => removeSshCredential(id)))
+  const failed = results.find((result) => result.status === "rejected")
+  if (failed) throw failed.reason
+}
 
 /**
  * delete credentials of coolify connections that were removed
  *
- * runs whenever either store changes, once both have loaded. a removal that
- * failed keeps its credential, so the next run tries again. once per launch,
- * keys left behind by interrupted saves or removals are deleted too
+ * runs whenever either store changes, once both have loaded. keys are only
+ * erased once the connection is also gone from disk, so a removal that never
+ * got saved cannot take its ssh access with it. a removal that failed keeps its
+ * credential, so the next run tries again. once per launch, keys left behind
+ * by interrupted saves or removals are deleted too
  */
 const pruneOrphanedCredentials = () => {
   const data = useDataStore.getState()
@@ -466,14 +500,39 @@ const pruneOrphanedCredentials = () => {
   if (!data.hasHydrated || useSshHydration.getState().status !== "ready") return
 
   const connectionIds = new Set(data.servers.map((server) => server.id))
-  for (const credential of Object.values(ssh.credentials)) {
-    if (
-      !connectionIds.has(credential.connectionId) &&
-      !removals.has(credential.instanceId)
-    )
-      void removeSshCredential(credential.instanceId).catch((error) =>
-        console.warn("[ssh] could not remove a credential:", error)
-      )
+  const orphans = Object.values(ssh.credentials).filter(
+    (credential) =>
+      !connectionIds.has(credential.connectionId) && !removals.has(credential.instanceId)
+  )
+  if (orphans.length === 0) pruneRetries = 0
+  if (orphans.length > 0 && !pruning) {
+    pruning = true
+    void readSavedServerIds()
+      .then((saved) => {
+        let pending = saved === null
+        for (const credential of orphans) {
+          if (saved?.has(credential.connectionId)) {
+            // the removal is not on disk yet
+            pending = true
+            continue
+          }
+          if (!saved) continue
+          void removeSshCredential(credential.instanceId).catch((error) =>
+            console.warn("[ssh] could not remove a credential:", error)
+          )
+        }
+        // after that, the next change to either store checks again
+        if (pending && !pruneRetry && pruneRetries < MAX_PRUNE_RETRIES) {
+          pruneRetries++
+          pruneRetry = setTimeout(() => {
+            pruneRetry = null
+            pruneOrphanedCredentials()
+          }, PRUNE_RETRY_MS)
+        }
+      })
+      .finally(() => {
+        pruning = false
+      })
   }
 
   if (cleanedUp) return

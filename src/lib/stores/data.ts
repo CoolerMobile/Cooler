@@ -1,5 +1,7 @@
 import type { ServerData } from "@/lib/hooks/servers/connection"
 import { migratingSecureStorage } from "@/lib/hooks/secure"
+import AsyncStorage from "@react-native-async-storage/async-storage"
+import * as SecureStore from "expo-secure-store"
 import { collectHealthIssues } from "@/lib/coolify/health"
 import type { Instance, Resource } from "@/lib/types/coolify"
 import { create } from "zustand"
@@ -140,6 +142,14 @@ const dataStorage: PersistStorage<PersistedDataState> = {
   },
 }
 
+/** the part of the data store that is saved */
+const persistedData = ({ servers, resources, instances, dismissedHealthIssueIds }: PersistedDataState) => ({
+  servers,
+  resources: withoutResourceLogs(resources),
+  instances,
+  dismissedHealthIssueIds,
+})
+
 /** central source of truth for persisted Coolify data */
 export const useDataStore = create<DataState>()(
   persist<DataState, [], [], PersistedDataState>(
@@ -221,12 +231,7 @@ export const useDataStore = create<DataState>()(
     {
       name: DATA_STORAGE_KEY,
       storage: dataStorage,
-      partialize: ({ servers, resources, instances, dismissedHealthIssueIds }) => ({
-        servers,
-        resources: withoutResourceLogs(resources),
-        instances,
-        dismissedHealthIssueIds,
-      }),
+      partialize: persistedData,
       onRehydrateStorage: () => (state, error) => {
         if (error) console.error("[data] hydration failed:", error)
         state?.setHasHydrated(true)
@@ -234,3 +239,42 @@ export const useDataStore = create<DataState>()(
     }
   )
 )
+
+/**
+ * save the data store now, resolving once it is on disk
+ *
+ * the middleware's own write cannot be awaited, removals that other data
+ * depends on wait for this instead
+ */
+export const saveDataStore = async (): Promise<void> => {
+  await dataStorage.setItem(DATA_STORAGE_KEY, { state: persistedData(useDataStore.getState()), version: 0 })
+}
+
+/**
+ * ids of the coolify connections saved on disk
+ *
+ * reads the stored values directly, the storage adapters write what they read
+ * back, which could put an older list on disk over a removal being saved
+ *
+ * @returns ids, null when they could not be read
+ */
+export const readSavedServerIds = async (): Promise<Set<string> | null> => {
+  const read = async (key: string) =>
+    (await SecureStore.getItemAsync(key)) ?? (await AsyncStorage.getItem(key))
+
+  try {
+    const servers = await read("servers")
+    if (servers !== null) {
+      return new Set((parseCollection<ServerData>(servers) ?? []).map((server) => server.id))
+    }
+
+    // the former envelope, until the first write replaced it
+    const legacy = await read(DATA_STORAGE_KEY)
+    const legacyServers = legacy
+      ? (JSON.parse(legacy) as { state?: { servers?: ServerData[] } }).state?.servers
+      : undefined
+    return new Set((legacyServers ?? []).map((server) => server.id))
+  } catch {
+    return null
+  }
+}
