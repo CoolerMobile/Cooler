@@ -170,7 +170,8 @@ final class CloudflareTunnel: NSObject, URLSessionWebSocketDelegate, @unchecked 
 
   /// start relaying both ways, a no op once the tunnel closed
   private func startRelaying() {
-    queue.async {
+    // held only while relaying starts, the handlers below hold the tunnel weakly
+    queue.async { [self] in
       guard !self.closed else { return }
 
       // ssh client to websocket
