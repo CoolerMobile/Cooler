@@ -10,7 +10,7 @@ import { useScreenOptions } from "@/lib/hooks/screen-options"
 import { useSshAccess } from "@/lib/hooks/servers/ssh"
 import { useSshShell } from "@/lib/hooks/servers/ssh-shell"
 import type { SshCredentialInput, SshSettingsInput } from "@/lib/ssh/credentials"
-import { withModifiers } from "@/lib/ssh/terminal"
+import { sanitizePaste, withModifiers } from "@/lib/ssh/terminal"
 import { isAppleDevice } from "@/lib/utils"
 import * as Clipboard from "expo-clipboard"
 import { Stack, useLocalSearchParams } from "expo-router"
@@ -64,6 +64,14 @@ export default function ServerSSH() {
   const [size, setSize] = useState<{ cols: number; rows: number } | null>(null)
   const shell = useSshShell(access.isConfigured ? instanceId : undefined, size)
   const hostKeyChanged = shell.error?.code === "ERR_SSH_HOST_KEY_MISMATCH"
+  // a key of another type is a different key, but not necessarily a rebuilt server
+  const pinnedType = access.credential?.hostKey?.algorithm
+  const keyTypeChanged =
+    hostKeyChanged &&
+    !!shell.error?.algorithm &&
+    !!pinnedType &&
+    pinnedType !== "unknown" &&
+    shell.error.algorithm !== pinnedType
 
   // input
   const terminalRef = useRef<TerminalViewHandle>(null)
@@ -88,7 +96,8 @@ export default function ServerSSH() {
   const copyOutput = () => void Clipboard.setStringAsync(shell.getText())
 
   const paste = async () => {
-    const text = await Clipboard.getStringAsync()
+    // escapes are dropped, a copied `\x1b[201~` would end the paste early and run what follows
+    const text = sanitizePaste(await Clipboard.getStringAsync())
     if (!text) return
     shell.write(shell.bracketedPaste() ? `\x1b[200~${text}\x1b[201~` : text)
   }
@@ -269,7 +278,11 @@ export default function ServerSSH() {
         ) : hostKeyChanged ? (
           <Notice
             title="Host Key Changed"
-            description={`The server presented a different key (${shell.error?.fingerprint ?? "unknown"}). Only trust it if you rebuilt or reinstalled this server.`}
+            description={
+              keyTypeChanged
+                ? `The server presented a ${shell.error?.algorithm} key (${shell.error?.fingerprint ?? "unknown"}), but the trusted one is ${access.credential?.hostKey?.algorithm}. Servers often have several key types, so this can happen after a server added one or when the key was first trusted on another device. Only trust it if you recognize it.`
+                : `The server presented a different key (${shell.error?.fingerprint ?? "unknown"}). Only trust it if you rebuilt or reinstalled this server.`
+            }
             error={access.error?.message}>
             <Button
               title={access.isBusy ? "Checking..." : "Trust New Key"}

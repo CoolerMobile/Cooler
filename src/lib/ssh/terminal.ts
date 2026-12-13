@@ -60,15 +60,13 @@ const SCROLLBACK_SLACK = 256
 
 const styles = new Map<string, TerminalStyle>()
 
-/**
- * shared style instance for a set of attributes
- *
- * @param style attributes
- *
- * @returns interned style
- */
-const intern = (style: TerminalStyle): TerminalStyle => {
-  const key = [
+// interned styles and their ascii cells kept at most, truecolor output would grow them for good
+const MAX_INTERNED_STYLES = 4_096
+const MAX_ASCII_CELL_ROWS = 512
+
+/** what makes two styles the same */
+const styleKey = (style: TerminalStyle): string =>
+  [
     style.fg,
     style.bg,
     style.bold ? 1 : 0,
@@ -78,8 +76,23 @@ const intern = (style: TerminalStyle): TerminalStyle => {
     style.inverse ? 1 : 0,
   ].join("|")
 
+/**
+ * shared style instance for a set of attributes
+ *
+ * @param style attributes
+ *
+ * @returns interned style
+ */
+const intern = (style: TerminalStyle): TerminalStyle => {
+  const key = styleKey(style)
+
   let shared = styles.get(key)
   if (!shared) {
+    // starting over only costs sharing, cells keep the styles they already hold
+    if (styles.size >= MAX_INTERNED_STYLES) {
+      styles.clear()
+      styles.set(styleKey(DEFAULT_STYLE), DEFAULT_STYLE)
+    }
     shared = Object.freeze({ ...style })
     styles.set(key, shared)
   }
@@ -186,6 +199,7 @@ export class TerminalEmulator {
 
     let row = asciiCells.get(style)
     if (!row) {
+      if (asciiCells.size >= MAX_ASCII_CELL_ROWS) asciiCells.clear()
       row = new Array(128)
       asciiCells.set(style, row)
     }
@@ -216,6 +230,26 @@ export class TerminalEmulator {
    * @param data decoded text, escape sequences may span calls
    */
   write(data: string) {
+    try {
+      this.apply(data)
+    } catch (error) {
+      // a sequence the emulator mishandles drops the rest of its chunk, it never takes the app down
+      console.warn("[ssh] terminal output could not be applied:", error)
+      this.recover()
+    }
+  }
+
+  /** start over in a known state after output could not be applied */
+  private recover() {
+    this.state = "ground"
+    this.sequence = ""
+    this.oscEscape = false
+    this.x = Math.min(Math.max(0, this.x), this.cols - 1)
+    this.y = Math.min(Math.max(0, this.y), this.rows - 1)
+    this.version++
+  }
+
+  private apply(data: string) {
     const length = data.length
     let index = 0
     while (index < length) {
@@ -640,10 +674,12 @@ export class TerminalEmulator {
       }
       case "@": {
         const line = lines[this.y]
+        // the count comes from the server, more than the rest of the row would build a huge array
+        const inserted = Math.min(count, this.cols - this.x)
         line.cells.splice(
           this.x,
           0,
-          ...Array.from({ length: count }, () => this.blankCell(this.eraseStyle))
+          ...Array.from({ length: inserted }, () => this.blankCell(this.eraseStyle))
         )
         line.cells.length = this.cols
         this.touch(line)
@@ -845,6 +881,20 @@ export type TerminalArrow = "up" | "down" | "right" | "left"
  */
 export const arrowKey = (arrow: TerminalArrow, application: boolean): string =>
   `\x1b${application ? "O" : "["}${{ up: "A", down: "B", right: "C", left: "D" }[arrow]}`
+
+/**
+ * pasted text, safe to send to a shell
+ *
+ * escape characters (and their single byte form) are dropped, so pasted text
+ * can never end a bracketed paste early or send terminal commands. line
+ * breaks become the enter a terminal sends
+ *
+ * @param text clipboard text
+ *
+ * @returns text to send
+ */
+export const sanitizePaste = (text: string): string =>
+  text.replace(/[\x1b\x9b]/g, "").replace(/\r?\n/g, "\r")
 
 /**
  * apply sticky modifiers to typed text

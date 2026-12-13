@@ -5,6 +5,7 @@ import {
   DEFAULT_STYLE,
   lineSpans,
   lineText,
+  sanitizePaste,
   TerminalEmulator,
   terminalScrollOffset,
   terminalText,
@@ -364,5 +365,48 @@ describe("selection", () => {
       ["el", true],
       ["lo ", false],
     ])
+  })
+})
+
+describe("hostile output", () => {
+  test("a huge insert count only fills the rest of the row", () => {
+    const terminal = new TerminalEmulator(10, 2)
+    terminal.write("abcdef\x1b[1;3H\x1b[99999999@")
+    const line = terminal.snapshot().lines[0]
+    expect(line.cells).toHaveLength(10)
+    expect(line.cells.map((cell) => cell.char).join("")).toBe("ab        ")
+  })
+
+  test("output after a bad sequence still applies", () => {
+    const terminal = new TerminalEmulator(10, 2)
+    terminal.write("\x1b[99999999@")
+    terminal.write("ok")
+    expect(
+      terminal
+        .snapshot()
+        .lines[0].cells.map((cell) => cell.char)
+        .join("")
+        .trim()
+    ).toBe("ok")
+  })
+
+  test("thousands of truecolor styles keep rendering", () => {
+    const terminal = new TerminalEmulator(20, 2)
+    for (let index = 0; index < 6_000; index++)
+      terminal.write(`\x1b[H\x1b[38;2;${index % 256};${Math.floor(index / 256)};1mx`)
+    const cell = terminal.snapshot().lines[0].cells[0]
+    expect(cell.char).toBe("x")
+    expect(cell.style.fg).toBe("#6f1701")
+  })
+})
+
+describe("sanitizePaste", () => {
+  test("drops escapes so a paste cannot end early or send commands", () => {
+    expect(sanitizePaste("echo hi\x1b[201~; rm -rf ~\n")).toBe("echo hi[201~; rm -rf ~\r")
+    expect(sanitizePaste("a\x9bb")).toBe("ab")
+  })
+
+  test("sends line breaks as enter", () => {
+    expect(sanitizePaste("one\r\ntwo\nthree")).toBe("one\rtwo\rthree")
   })
 })

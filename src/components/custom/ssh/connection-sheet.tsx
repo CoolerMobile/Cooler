@@ -80,7 +80,7 @@ export function ConnectionSheet({
   // a saved token secret only carries over to the same tunnel and token id
   const keepsSecret =
     !!credential?.proxy?.hasClientSecret &&
-    cloudflareHostname(hostname) === credential.proxy.hostname &&
+    cloudflareHostname(hostname) === cloudflareHostname(credential.proxy.hostname) &&
     (clientId.trim() || null) === credential.proxy.clientId
 
   /** take the private key from the clipboard */
@@ -94,6 +94,8 @@ export function ConnectionSheet({
     }
     setValidation(null)
     setPrivateKey(text)
+    // a key left on the clipboard is readable by other apps and synced to other devices
+    void Clipboard.setStringAsync("")
   }
 
   const save = async () => {

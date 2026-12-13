@@ -173,7 +173,9 @@ export const useSshShell = (
       const terminal = terminalRef.current
       // an end can be replayed before the shell call returns, the shell is then already gone
       let ended = false
-      const shell = await session.shell(terminal.cols, terminal.rows, {
+      const startedCols = terminal.cols
+      const startedRows = terminal.rows
+      const shell = await session.shell(startedCols, startedRows, {
         onData: print,
         onEnd: () => {
           ended = true
@@ -191,6 +193,9 @@ export const useSshShell = (
       }
 
       shellRef.current = shell
+      // a resize while the shell was starting had no shell to reach yet
+      if (terminal.cols !== startedCols || terminal.rows !== startedRows)
+        shell.resize(terminal.cols, terminal.rows)
       setStatus("connected")
     } catch (connectError) {
       if (attempt !== attemptRef.current) return
