@@ -1,7 +1,7 @@
 {
   "configVersion": 0,
   "apple": {
-    "version": "1.6.0",
+    "version": "2.0.0",
     "copyright": "2026 DanFQ",
     "release": {
       "automaticRelease": false
@@ -24,7 +24,7 @@
         "title": "Cooler for Coolify",
         "subtitle": "Coolify, in your pocket.",
         "privacyPolicyUrl": "https://getcooler.app/legal/privacy",
-        "releaseNotes": "Cooler has been rebuilt with native controls, so every screen, sheet and menu feels right at home on your phone.\n• Notifications that arrive while Cooler is open now show up inside the app. Tap one to see its details\n• Open any notification for its full details, grouped by day\n• Pull to refresh on Overview and Notifications\n• Copy resource and deployment details again\n• With App Lock on, sheets and alerts stay hidden until you unlock"
+        "releaseNotes": "• New terminal: connect to your servers over SSH and run commands right from the app, with login details stored safely on your device\n• Server details now show live usage and hardware info, in the demo too\n• Easier setup: enter details manually, retry if saved settings can't be read, and keep editing after a failed connection check\n• Deployments update quickly while running and save battery otherwise, plus many reliability fixes"
       }
     },
     "categories": [
