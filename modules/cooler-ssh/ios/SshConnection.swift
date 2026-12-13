@@ -141,6 +141,86 @@ private struct RequestRefused: Error {}
 /// the channel closed before the server accepted its request
 private struct ClosedBeforeReply: Error {}
 
+/// a child channel's deadline passed
+private struct ChannelExpired: Error {}
+
+/**
+ * a deadline for a child channel, armed before the channel is opened
+ *
+ * expiry fails every wait raced against it, so a silent server cannot hang startup
+ */
+private final class ChannelDeadline: @unchecked Sendable {
+  private enum State {
+    case armed
+    case expired
+    case disarmed
+  }
+
+  private let lock = NSLock()
+  private let expiry: EventLoopPromise<Void>
+  private var state = State.armed
+  private var task: Scheduled<Void>?
+
+  /**
+   * @param eventLoop the connection's event loop
+   * @param timeout time until expiry
+   * @param onExpire called once on expiry, on the event loop
+   */
+  init(on eventLoop: EventLoop, in timeout: TimeAmount, onExpire: @escaping @Sendable () -> Void) {
+    expiry = eventLoop.makePromise(of: Void.self)
+    task = eventLoop.scheduleTask(in: timeout) { self.expire(onExpire) }
+  }
+
+  var isExpired: Bool {
+    lock.lock()
+    defer { lock.unlock() }
+    return state == .expired
+  }
+
+  private func expire(_ onExpire: () -> Void) {
+    lock.lock()
+    let armed = state == .armed
+    if armed { state = .expired }
+    lock.unlock()
+    guard armed else { return }
+
+    expiry.fail(ChannelExpired())
+    onExpire()
+  }
+
+  /**
+   * stop the deadline, so it cannot touch a running channel
+   *
+   * @returns false when it already passed
+   */
+  @discardableResult
+  func disarm() -> Bool {
+    lock.lock()
+    let armed = state == .armed
+    if armed { state = .disarmed }
+    let expired = state == .expired
+    lock.unlock()
+
+    if armed {
+      task?.cancel()
+      expiry.succeed(())
+    }
+    return !expired
+  }
+
+  /**
+   * wait for a future, or fail once the deadline passes first
+   *
+   * @param future what startup waits on
+   */
+  func race<T: Sendable>(_ future: EventLoopFuture<T>) -> EventLoopFuture<T> {
+    let promise = future.eventLoop.makePromise(of: T.self)
+    future.cascade(to: promise)
+    expiry.futureResult.whenFailure { error in promise.fail(error) }
+    return promise.futureResult
+  }
+}
+
 /**
  * output of a child channel running one command
  *
@@ -212,9 +292,10 @@ final class ExecHandler: ChannelDuplexHandler, @unchecked Sendable {
     reply.completeWith(result)
   }
 
-  /// close the channel now, or as soon as it exists
+  /// close the channel now, or as soon as it exists, and stop waiting for a reply
   func expire() {
     expired = true
+    settleReply(.failure(ChannelExpired()))
     channel?.close(promise: nil)
   }
 
@@ -370,19 +451,19 @@ final class OutputCoalescer: @unchecked Sendable {
 private final class Once<T>: @unchecked Sendable {
   private let lock = NSLock()
   private var continuation: CheckedContinuation<T, Error>?
-  private var deadline: Scheduled<Void>?
+  private var deadline: ChannelDeadline?
 
   init(_ continuation: CheckedContinuation<T, Error>) {
     self.continuation = continuation
   }
 
-  /// cancel this timer once settled
-  func cancelOnResume(_ deadline: Scheduled<Void>) {
+  /// disarm this deadline once settled
+  func disarmOnResume(_ deadline: ChannelDeadline) {
     lock.lock()
     let settled = continuation == nil
     if !settled { self.deadline = deadline }
     lock.unlock()
-    if settled { deadline.cancel() }
+    if settled { deadline.disarm() }
   }
 
   func resume(with result: Result<T, Error>) {
@@ -392,7 +473,7 @@ private final class Once<T>: @unchecked Sendable {
     self.continuation = nil
     self.deadline = nil
     lock.unlock()
-    deadline?.cancel()
+    deadline?.disarm()
     continuation?.resume(with: result)
   }
 }
@@ -502,6 +583,9 @@ private let registerAlgorithms: Void = {
 
 /// one authenticated ssh connection
 final class SshConnection: @unchecked Sendable {
+  /// time a stream gets for its channel to open and its requests to be accepted
+  private static let startupTimeout = TimeAmount.seconds(15)
+
   let id = UUID().uuidString
   let hostKey: HostKey
   private let channel: Channel
@@ -667,14 +751,20 @@ final class SshConnection: @unchecked Sendable {
    *
    * @param request what the channel runs
    * @param handler output handler
+   * @param deadline every wait during startup gives up once it passes
    */
-  private func openChannel(_ request: ChannelRequest, handler: ExecHandler) async throws -> Channel {
+  private func openChannel(
+    _ request: ChannelRequest,
+    handler: ExecHandler,
+    deadline: ChannelDeadline
+  ) async throws -> Channel {
     guard channel.isActive else { throw SshFailure.session("The SSH connection is closed.") }
 
+    // an unanswered open cannot be cancelled in nio ssh, the race only stops us waiting on it
     let parent = channel
     let child: Channel
     do {
-      child = try await parent.eventLoop.flatSubmit {
+      child = try await deadline.race(parent.eventLoop.flatSubmit {
         parent.pipeline.handler(type: NIOSSHHandler.self).flatMap { ssh in
           let promise = parent.eventLoop.makePromise(of: Channel.self)
           ssh.createChannel(promise, channelType: .session) { child, _ in
@@ -682,8 +772,9 @@ final class SshConnection: @unchecked Sendable {
           }
           return promise.futureResult
         }
-      }.get()
+      }).get()
     } catch {
+      if deadline.isExpired { throw SshFailure.timeout("Starting the command timed out.") }
       throw SshFailure.session("Could not open an SSH channel.")
     }
 
@@ -691,32 +782,32 @@ final class SshConnection: @unchecked Sendable {
     do {
       switch request {
       case .exec(let command):
-        let started = try await expectReply(on: child, handler: handler)
-        try await child.triggerUserOutboundEvent(
-          SSHChannelRequestEvent.ExecRequest(command: command, wantReply: true)
-        ).get()
-        try await started.get()
+        try await sendRequest(on: child, handler: handler, deadline: deadline) {
+          child.triggerUserOutboundEvent(SSHChannelRequestEvent.ExecRequest(command: command, wantReply: true))
+        }
       case .shell(let cols, let rows):
-        let terminal = try await expectReply(on: child, handler: handler)
-        try await child.triggerUserOutboundEvent(
-          SSHChannelRequestEvent.PseudoTerminalRequest(
-            wantReply: true,
-            term: "xterm-256color",
-            terminalCharacterWidth: max(1, cols),
-            terminalRowHeight: max(1, rows),
-            terminalPixelWidth: 0,
-            terminalPixelHeight: 0,
-            terminalModes: SSHTerminalModes([:])
+        try await sendRequest(on: child, handler: handler, deadline: deadline) {
+          child.triggerUserOutboundEvent(
+            SSHChannelRequestEvent.PseudoTerminalRequest(
+              wantReply: true,
+              term: "xterm-256color",
+              terminalCharacterWidth: max(1, cols),
+              terminalRowHeight: max(1, rows),
+              terminalPixelWidth: 0,
+              terminalPixelHeight: 0,
+              terminalModes: SSHTerminalModes([:])
+            )
           )
-        ).get()
-        try await terminal.get()
-
-        let shell = try await expectReply(on: child, handler: handler)
-        try await child.triggerUserOutboundEvent(SSHChannelRequestEvent.ShellRequest(wantReply: true)).get()
-        try await shell.get()
+        }
+        try await sendRequest(on: child, handler: handler, deadline: deadline) {
+          child.triggerUserOutboundEvent(SSHChannelRequestEvent.ShellRequest(wantReply: true))
+        }
       }
     } catch {
       child.close(promise: nil)
+      if deadline.isExpired {
+        throw SshFailure.timeout("Starting the command timed out.")
+      }
       if error is ClosedBeforeReply {
         throw SshFailure.session("The SSH channel closed before the command started.")
       }
@@ -727,21 +818,31 @@ final class SshConnection: @unchecked Sendable {
   }
 
   /**
-   * wait for the server's answer to the next request sent with want reply
+   * send a request with want reply and wait for the server to accept it
    *
-   * registered before the request goes out, so the answer cannot be missed
+   * the reply is registered before the request goes out, so it cannot be missed
    *
    * @param child child channel
    * @param handler the child's handler, which sees the answer
-   *
-   * @returns settled once the server accepts or refuses, or the channel closes
+   * @param deadline stops the wait once it passes
+   * @param trigger sends the request
    */
-  private func expectReply(on child: Channel, handler: ExecHandler) async throws -> EventLoopFuture<Void> {
-    try await child.eventLoop.submit {
-      let reply = child.eventLoop.makePromise(of: Void.self)
-      handler.expectReply(reply)
-      return reply.futureResult
+  private func sendRequest(
+    on child: Channel,
+    handler: ExecHandler,
+    deadline: ChannelDeadline,
+    _ trigger: () -> EventLoopFuture<Void>
+  ) async throws {
+    guard !deadline.isExpired else { throw ChannelExpired() }
+
+    let reply = try await child.eventLoop.submit {
+      let promise = child.eventLoop.makePromise(of: Void.self)
+      handler.expectReply(promise)
+      return promise.futureResult
     }.get()
+
+    try await deadline.race(trigger()).get()
+    try await deadline.race(reply).get()
   }
 
   /**
@@ -775,16 +876,16 @@ final class SshConnection: @unchecked Sendable {
         }
       )
 
-      // started before the channel opens, so a server that never answers still settles the caller
-      let deadline = eventLoop.scheduleTask(in: .milliseconds(Int64(max(1_000, timeoutMs)))) {
+      // started before the channel opens and also ends startup, so a server that never answers still settles the caller
+      let deadline = ChannelDeadline(on: eventLoop, in: .milliseconds(Int64(max(1_000, timeoutMs)))) {
         once.resume(with: .failure(SshFailure.timeout("The command timed out.")))
         handler.expire()
       }
-      once.cancelOnResume(deadline)
+      once.disarmOnResume(deadline)
 
       Task {
         do {
-          _ = try await openChannel(.exec(command), handler: handler)
+          _ = try await openChannel(.exec(command), handler: handler, deadline: deadline)
         } catch {
           once.resume(with: .failure(error))
         }
@@ -831,7 +932,21 @@ final class SshConnection: @unchecked Sendable {
       }
     )
 
-    return try await openChannel(request, handler: handler)
+    let deadline = ChannelDeadline(on: channel.eventLoop, in: Self.startupTimeout) { handler.expire() }
+    let child: Channel
+    do {
+      child = try await openChannel(request, handler: handler, deadline: deadline)
+    } catch {
+      deadline.disarm()
+      throw error
+    }
+
+    // a running stream must outlive the startup deadline
+    guard deadline.disarm() else {
+      child.close(promise: nil)
+      throw SshFailure.timeout("Starting the command timed out.")
+    }
+    return child
   }
 
   /**

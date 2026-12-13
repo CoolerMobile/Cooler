@@ -17,6 +17,8 @@ struct CloudflareProxy {
 final class CloudflareTunnel: NSObject, URLSessionWebSocketDelegate, @unchecked Sendable {
   /// inbound bytes held for the ssh client before the websocket stops reading
   private static let pendingLimit = 1024 * 1024
+  /// time an ended websocket gets to hand its last bytes to the ssh client
+  private static let drainTimeout = DispatchTimeInterval.seconds(5)
 
   private let localDescriptor: Int32
   private var session: URLSession!
@@ -31,6 +33,8 @@ final class CloudflareTunnel: NSObject, URLSessionWebSocketDelegate, @unchecked 
   private var writing = false
   private var liveSources = 0
   private var pingTimer: DispatchSourceTimer?
+  private var drainTimer: DispatchSourceTimer?
+  private var draining = false
   private var pending: [Data] = []
   private var pendingOffset = 0
   private var pendingBytes = 0
@@ -119,7 +123,7 @@ final class CloudflareTunnel: NSObject, URLSessionWebSocketDelegate, @unchecked 
   func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
     let status = (task.response as? HTTPURLResponse)?.statusCode
     resumeOpened(.failure(Self.failure(status: status, error: error)))
-    close()
+    end()
   }
 
   func urlSession(
@@ -128,7 +132,7 @@ final class CloudflareTunnel: NSObject, URLSessionWebSocketDelegate, @unchecked 
     didCloseWith closeCode: URLSessionWebSocketTask.CloseCode,
     reason: Data?
   ) {
-    close()
+    end()
   }
 
   /// redirects are refused, so the access headers never reach another host and the upgrade fails instead
@@ -169,7 +173,7 @@ final class CloudflareTunnel: NSObject, URLSessionWebSocketDelegate, @unchecked 
       // ssh client to websocket
       let reader = DispatchSource.makeReadSource(fileDescriptor: self.localDescriptor, queue: self.queue)
       reader.setEventHandler { [weak self] in
-        guard let self, !self.closed else { return }
+        guard let self, !self.closed, !self.draining else { return }
         var buffer = [UInt8](repeating: 0, count: 32 * 1024)
         let count = Darwin.read(self.localDescriptor, &buffer, buffer.count)
         if count < 0 && (errno == EAGAIN || errno == EINTR) { return }
@@ -178,7 +182,7 @@ final class CloudflareTunnel: NSObject, URLSessionWebSocketDelegate, @unchecked 
           return
         }
         self.task.send(.data(Data(buffer[0..<count]))) { [weak self] error in
-          if error != nil { self?.close() }
+          if error != nil { self?.end() }
         }
       }
       reader.setCancelHandler { self.sourceCancelled() }
@@ -200,9 +204,9 @@ final class CloudflareTunnel: NSObject, URLSessionWebSocketDelegate, @unchecked 
       let timer = DispatchSource.makeTimerSource(queue: self.queue)
       timer.schedule(deadline: .now() + .seconds(30), repeating: .seconds(30), leeway: .seconds(5))
       timer.setEventHandler { [weak self] in
-        guard let self, !self.closed else { return }
+        guard let self, !self.closed, !self.draining else { return }
         self.task.sendPing { [weak self] error in
-          if error != nil { self?.close() }
+          if error != nil { self?.end() }
         }
       }
       self.pingTimer = timer
@@ -227,7 +231,7 @@ final class CloudflareTunnel: NSObject, URLSessionWebSocketDelegate, @unchecked 
         self.queue.async {
           guard !self.closed else { return }
           self.deliver(data)
-          guard !self.closed else { return }
+          guard !self.closed, !self.draining else { return }
 
           // a slow ssh client stops the websocket reads instead of growing the buffer
           if self.pendingBytes < Self.pendingLimit {
@@ -237,7 +241,7 @@ final class CloudflareTunnel: NSObject, URLSessionWebSocketDelegate, @unchecked 
           }
         }
       case .failure:
-        self.close()
+        self.end()
       }
     }
   }
@@ -275,13 +279,19 @@ final class CloudflareTunnel: NSObject, URLSessionWebSocketDelegate, @unchecked 
       }
     }
 
+    // an ended websocket closes once its last bytes are out
+    if draining && pending.isEmpty {
+      teardown()
+      return
+    }
+
     if pending.isEmpty {
       pauseWriting()
     } else {
       resumeWriting()
     }
 
-    if receivePaused && pendingBytes < Self.pendingLimit {
+    if receivePaused && !draining && pendingBytes < Self.pendingLimit {
       receivePaused = false
       receive()
     }
@@ -310,11 +320,45 @@ final class CloudflareTunnel: NSObject, URLSessionWebSocketDelegate, @unchecked 
     queue.async { self.teardown() }
   }
 
+  /// the websocket ended, bytes it already delivered still reach the ssh client
+  private func end() {
+    queue.async { self.drain() }
+  }
+
+  /**
+   * stop talking to the websocket, then tear down once pending bytes are written
+   *
+   * runs on the queue, bounded so an ssh client that stopped reading cannot hold it open
+   */
+  private func drain() {
+    guard !closed, !draining else { return }
+    draining = true
+    receivePaused = false
+
+    pingTimer?.cancel()
+    pingTimer = nil
+    readSource?.cancel()
+    readSource = nil
+
+    guard !pending.isEmpty else {
+      teardown()
+      return
+    }
+
+    let timer = DispatchSource.makeTimerSource(queue: queue)
+    timer.schedule(deadline: .now() + Self.drainTimeout)
+    timer.setEventHandler { [weak self] in self?.teardown() }
+    drainTimer = timer
+    timer.resume()
+  }
+
   /// stop all i/o, runs on the queue
   private func teardown() {
     guard !closed else { return }
     closed = true
 
+    drainTimer?.cancel()
+    drainTimer = nil
     pingTimer?.cancel()
     pingTimer = nil
     readSource?.cancel()
