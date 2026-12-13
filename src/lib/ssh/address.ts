@@ -1,3 +1,22 @@
+import type { SshCredential } from "@/lib/types/ssh"
+
+/**
+ * where a credential's connection actually goes
+ *
+ * through a cloudflare tunnel only the tunnel hostname decides it, the
+ * address and port are then only shown in the terminal
+ *
+ * @param credential destination fields of a credential
+ *
+ * @returns destination key, equal for credentials that reach the same server
+ */
+export const sshDestination = (
+  credential: Pick<SshCredential, "host" | "port" | "proxy">
+): string =>
+  credential.proxy
+    ? `cloudflare:${credential.proxy.hostname}`
+    : `direct:${credential.host}:${credential.port}`
+
 // addresses coolify uses for the server it runs on, unreachable from a phone
 const LOCAL_ADDRESSES = ["host.docker.internal", "localhost", "127.0.0.1", "::1", ""]
 

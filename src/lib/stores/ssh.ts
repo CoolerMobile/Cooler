@@ -1,4 +1,5 @@
 import { secureStorage } from "@/lib/hooks/secure"
+import { sshDestination } from "@/lib/ssh/address"
 import { SshError } from "@/lib/ssh/errors"
 import type { SshCredential, SshHostKeyPin } from "@/lib/types/ssh"
 import { create } from "zustand"
@@ -31,7 +32,8 @@ type SshState = {
   /**
    * save a credential, resolving once it is on disk
    *
-   * a failed write restores the credential it replaced
+   * it only takes effect once written, so nothing connects with a credential
+   * that failed to save and a failed write leaves the saved one in place
    */
   commitCredential: (credential: SshCredential) => Promise<void>
   /**
@@ -83,28 +85,43 @@ export const useSshStore = create<SshState>()(
       }
 
       /**
-       * apply a change and write it, undoing it when the write fails
+       * credentials with one changed
+       *
+       * @param credentials current credentials
+       * @param instanceId credential that changes
+       * @param next its new value, undefined to remove it
+       */
+      const withChange = (
+        credentials: Record<string, SshCredential>,
+        instanceId: string,
+        next: SshCredential | undefined
+      ) => {
+        const { [instanceId]: _current, ...rest } = credentials
+        return next ? { ...rest, [instanceId]: next } : rest
+      }
+
+      /**
+       * write a change, then apply it
        *
        * @param instanceId credential that changes
        * @param next its new value, undefined to remove it
        */
       const commit = async (instanceId: string, next: SshCredential | undefined) => {
         requireLoaded()
-        const previous = getState().credentials[instanceId]
-        const replace = (value: SshCredential | undefined) =>
-          setState((state) => {
-            const { [instanceId]: _current, ...rest } = state.credentials
-            return { credentials: value ? { ...rest, [instanceId]: value } : rest }
-          })
+        await persistCredentials(withChange(getState().credentials, instanceId, next))
 
-        replace(next)
-        try {
-          await persistCredentials(getState().credentials)
-        } catch (error) {
-          // only undone while nothing replaced it in the meantime
-          if (getState().credentials[instanceId] === next) replace(previous)
-          throw error
-        }
+        setState((state) => {
+          const current = state.credentials[instanceId]
+          // a key pinned for the same destination while writing is kept
+          const applied =
+            next &&
+            !next.hostKey &&
+            current?.hostKey &&
+            sshDestination(current) === sshDestination(next)
+              ? { ...next, hostKey: current.hostKey }
+              : next
+          return { credentials: withChange(state.credentials, instanceId, applied) }
+        })
       }
 
       return {

@@ -262,3 +262,101 @@ describe("ssh credentials", () => {
     expect(credential()).toBeUndefined()
   })
 })
+
+describe("ssh credential races", () => {
+  test("a save that fails to write never becomes visible", async () => {
+    failures.set = /^store:/
+    const saving = saveSshCredential(input())
+
+    // nothing can connect with it while it is being written
+    await Promise.resolve()
+    expect(credential()).toBeUndefined()
+    await expect(saving).rejects.toThrow()
+    expect(credential()).toBeUndefined()
+  })
+
+  test("overlapping saves that both fail keep the last working credential", async () => {
+    await saveSshCredential(input())
+    const working = credential()
+
+    failures.set = /^store:/
+    const first = saveSshCredential(input({ privateKey: `${KEY}a` }))
+    const second = saveSshCredential(input({ privateKey: `${KEY}b` }))
+    await expect(first).rejects.toThrow()
+    await expect(second).rejects.toThrow()
+
+    expect(credential()).toBe(working)
+    expect((await secretOf())?.privateKey).toBe(KEY)
+  })
+
+  test("overlapping saves apply in order and keep a readable key", async () => {
+    await saveSshCredential(input())
+    const first = saveSshCredential(input({ privateKey: `${KEY}a` }))
+    const second = saveSshCredential(input({ privateKey: `${KEY}b` }))
+    await Promise.all([first, second])
+    await new Promise((resolve) => setTimeout(resolve, 0))
+
+    expect((await secretOf())?.privateKey).toBe(`${KEY}b`)
+  })
+
+  test("a cloudflare connection keeps its pin when only the shown address changes", async () => {
+    const proxy = {
+      type: "cloudflare" as const,
+      hostname: "ssh.example.com",
+      clientId: null,
+    }
+    await saveSshCredential(input({ proxy }))
+    const pin = { algorithm: "ssh-ed25519", fingerprint: "SHA256:abc", pinnedAt: 1 }
+    useSshStore.getState().pinHostKey(INSTANCE, pin)
+
+    await updateSshSettings(INSTANCE, {
+      host: "10.0.0.9",
+      port: 2222,
+      username: "root",
+      proxy,
+    })
+    expect(credential().hostKey).toEqual(pin)
+
+    await updateSshSettings(INSTANCE, {
+      host: "10.0.0.9",
+      port: 2222,
+      username: "root",
+      proxy: { ...proxy, hostname: "other.example.com" },
+    })
+    expect(credential().hostKey).toBeNull()
+  })
+
+  test("a legacy key keeps its count until every chunk is deleted", async () => {
+    // a credential saved by the first version, one fixed key and no generation
+    keychain.set("ssh-key.conn-1_server-a", "2")
+    keychain.set("ssh-key.conn-1_server-a.0", '{"privateKey":"-----BEGIN ')
+    keychain.set("ssh-key.conn-1_server-a.1", 'OPENSSH PRIVATE KEY-----"}')
+    useSshStore.setState({
+      credentials: {
+        [INSTANCE]: {
+          instanceId: INSTANCE,
+          connectionId: "conn-1",
+          host: "203.0.113.10",
+          port: 22,
+          username: "root",
+          source: "manual",
+          coolifyKeyUuid: null,
+          hasPassphrase: false,
+          proxy: null,
+          hostKey: null,
+          updatedAt: 1,
+        },
+      },
+    })
+    expect((await secretOf())?.privateKey).toContain("PRIVATE KEY")
+
+    failures.delete = /^ssh-key\.conn-1_server-a\.1$/
+    await expect(removeSshCredential(INSTANCE)).rejects.toThrow()
+    expect(keychain.get("ssh-key.conn-1_server-a")).toBe("2")
+
+    failures.delete = null
+    await removeSshCredential(INSTANCE)
+    expect([...keychain.keys()].filter((key) => key.startsWith("ssh-key."))).toEqual([])
+    expect(credential()).toBeUndefined()
+  })
+})

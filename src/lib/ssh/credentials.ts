@@ -1,7 +1,7 @@
 import type { ServerData } from "@/lib/hooks/servers/connection"
 import { coolifyGet } from "@/lib/coolify/request"
 import { isDemoServer } from "@/lib/demo/runtime"
-import { cloudflareHostname, sshHostFor } from "@/lib/ssh/address"
+import { cloudflareHostname, sshDestination, sshHostFor } from "@/lib/ssh/address"
 import { SshError } from "@/lib/ssh/errors"
 import {
   cleanupSshSecrets,
@@ -100,10 +100,36 @@ export const resolveSshTarget = (
   return { instance, connection }
 }
 
+const queues = new Map<string, Promise<unknown>>()
+
+/**
+ * run changes to one credential one at a time
+ *
+ * a save reads the credential it replaces and retires its key, so two saves
+ * at once could pair settings with a key the other one deleted
+ *
+ * @param instanceId scoped coolify server id
+ * @param change the change to run
+ *
+ * @returns what the change returns
+ */
+const serialized = <T>(instanceId: string, change: () => Promise<T>): Promise<T> => {
+  const run = (queues.get(instanceId) ?? Promise.resolve()).then(change, change)
+  const settled = run.then(
+    () => undefined,
+    () => undefined
+  )
+  queues.set(instanceId, settled)
+  void settled.then(() => {
+    if (queues.get(instanceId) === settled) queues.delete(instanceId)
+  })
+  return run
+}
+
 /**
  * save a credential and its key
  *
- * a trusted host key is kept only while the address the client connects to
+ * a trusted host key is kept only while the server the client connects to
  * stays the same
  *
  * @param input connection details and key
@@ -112,10 +138,17 @@ export const resolveSshTarget = (
  *
  * @returns saved credential
  */
-export const saveSshCredential = async (
+export const saveSshCredential = (
   input: SshCredentialInput,
   source: SshCredential["source"] = "manual",
   coolifyKeyUuid: string | null = null
+): Promise<SshCredential> =>
+  serialized(input.instanceId, () => saveCredential(input, source, coolifyKeyUuid))
+
+const saveCredential = async (
+  input: SshCredentialInput,
+  source: SshCredential["source"],
+  coolifyKeyUuid: string | null
 ): Promise<SshCredential> => {
   const { instance } = resolveSshTarget(input.instanceId)
   const host = input.host.trim()
@@ -181,9 +214,8 @@ export const saveSshCredential = async (
     // compared with the credential as it is now, a pin learned while saving is kept
     replaced = useSshStore.getState().credentials[input.instanceId]
     const keepsHostKey =
-      replaced?.host === host &&
-      replaced.port === input.port &&
-      replaced.proxy?.hostname === proxy?.hostname
+      replaced !== undefined &&
+      sshDestination(replaced) === sshDestination({ host, port: input.port, proxy })
 
     credential = {
       instanceId: input.instanceId,
@@ -228,29 +260,30 @@ export const saveSshCredential = async (
  *
  * @returns saved credential
  */
-export const updateSshSettings = async (
+export const updateSshSettings = (
   instanceId: string,
   settings: SshSettingsInput
-): Promise<SshCredential> => {
-  const previous = useSshStore.getState().credentials[instanceId]
-  const secret = previous
-    ? await readSshSecret(instanceId, previous.secretGeneration ?? null)
-    : null
-  if (!previous || !secret) {
-    throw new SshError("ERR_SSH_NOT_CONFIGURED", "Set up SSH for this server first.")
-  }
+): Promise<SshCredential> =>
+  serialized(instanceId, async () => {
+    const previous = useSshStore.getState().credentials[instanceId]
+    const secret = previous
+      ? await readSshSecret(instanceId, previous.secretGeneration ?? null)
+      : null
+    if (!previous || !secret) {
+      throw new SshError("ERR_SSH_NOT_CONFIGURED", "Set up SSH for this server first.")
+    }
 
-  return saveSshCredential(
-    {
-      instanceId,
-      ...settings,
-      privateKey: secret.privateKey,
-      passphrase: secret.passphrase,
-    },
-    previous.source,
-    previous.coolifyKeyUuid
-  )
-}
+    return saveCredential(
+      {
+        instanceId,
+        ...settings,
+        privateKey: secret.privateKey,
+        passphrase: secret.passphrase,
+      },
+      previous.source,
+      previous.coolifyKeyUuid
+    )
+  })
 
 const removals = new Map<string, Promise<void>>()
 
@@ -266,7 +299,7 @@ export const removeSshCredential = (instanceId: string): Promise<void> => {
   const running = removals.get(instanceId)
   if (running) return running
 
-  const removal = (async () => {
+  const removal = serialized(instanceId, async () => {
     notify(instanceId)
     try {
       await deleteSshSecret(instanceId)
@@ -280,7 +313,7 @@ export const removeSshCredential = (instanceId: string): Promise<void> => {
           )
     }
     notify(instanceId)
-  })().finally(() => removals.delete(instanceId))
+  }).finally(() => removals.delete(instanceId))
 
   removals.set(instanceId, removal)
   return removal

@@ -151,12 +151,13 @@ export const deleteSshSecretGeneration = async (
 const deleteLegacySecret = async (instanceId: string): Promise<void> => {
   const key = legacyKey(instanceId)
   const count = await chunkCount(key)
-  await SecureStore.deleteItemAsync(key, OPTIONS)
+  // the count is the only record of these chunks, so it goes last and a failure can be retried
   await Promise.all(
     Array.from({ length: count }, (_, index) =>
       SecureStore.deleteItemAsync(`${key}.${index}`, OPTIONS)
     )
   )
+  await SecureStore.deleteItemAsync(key, OPTIONS)
 }
 
 /**
