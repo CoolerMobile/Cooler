@@ -376,14 +376,18 @@ export const refreshDeploymentsAndNotify = async (): Promise<number> => {
     const signedIn = useAccountStore.getState().session !== null
 
     for (const deployment of deploymentsById.values()) {
-      if (signedIn) break
-
       const isFinished = ["success", "failed", "cancelled"].includes(deployment.status)
       const currentWatches = useDeploymentStore.getState().watchedDeploymentIds
       const serverStillExists = useDataStore
         .getState()
         .servers.some((server) => server.id === deployment.connectionId)
       if (!isFinished || !serverStillExists || !currentWatches.includes(deployment.id)) continue
+
+      // the bridge already notified so drop the watch or it keeps fast polling alive
+      if (signedIn) {
+        state.unwatchDeployment(deployment.id)
+        continue
+      }
 
       try {
         await createLocalNotification({
