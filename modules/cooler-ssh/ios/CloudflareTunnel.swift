@@ -39,6 +39,9 @@ final class CloudflareTunnel: NSObject, URLSessionWebSocketDelegate, @unchecked 
   private var pendingOffset = 0
   private var pendingBytes = 0
   private var receivePaused = false
+  /// bytes handed to the websocket whose send has not completed
+  private var sending = 0
+  private var readPaused = false
   private var closed = false
 
   private init(localDescriptor: Int32) {
@@ -182,8 +185,14 @@ final class CloudflareTunnel: NSObject, URLSessionWebSocketDelegate, @unchecked 
           return
         }
         self.task.send(.data(Data(buffer[0..<count]))) { [weak self] error in
-          if error != nil { self?.end() }
+          guard let self else { return }
+          if error != nil { self.end() }
+          self.queue.async { self.sent(count) }
         }
+
+        // a slow websocket stops the ssh reads instead of growing the send queue
+        self.sending += count
+        if self.sending >= Self.pendingLimit { self.pauseReading() }
       }
       reader.setCancelHandler { self.sourceCancelled() }
 
@@ -309,6 +318,29 @@ final class CloudflareTunnel: NSObject, URLSessionWebSocketDelegate, @unchecked 
     writeSource.suspend()
   }
 
+  /// a send completed, reads resume once the websocket caught up, runs on the queue
+  private func sent(_ count: Int) {
+    sending -= count
+    guard readPaused, !closed, !draining, sending < Self.pendingLimit, let readSource else { return }
+    readPaused = false
+    readSource.resume()
+  }
+
+  private func pauseReading() {
+    guard !readPaused, let readSource else { return }
+    readPaused = true
+    readSource.suspend()
+  }
+
+  /// a suspended source must be resumed to cancel and release it
+  private func cancelReading() {
+    guard let readSource else { return }
+    if readPaused { readSource.resume() }
+    readPaused = false
+    readSource.cancel()
+    self.readSource = nil
+  }
+
   /// the descriptor closes once every source using it has stopped
   private func sourceCancelled() {
     liveSources -= 1
@@ -337,8 +369,7 @@ final class CloudflareTunnel: NSObject, URLSessionWebSocketDelegate, @unchecked 
 
     pingTimer?.cancel()
     pingTimer = nil
-    readSource?.cancel()
-    readSource = nil
+    cancelReading()
 
     guard !pending.isEmpty else {
       teardown()
@@ -361,8 +392,7 @@ final class CloudflareTunnel: NSObject, URLSessionWebSocketDelegate, @unchecked 
     drainTimer = nil
     pingTimer?.cancel()
     pingTimer = nil
-    readSource?.cancel()
-    readSource = nil
+    cancelReading()
     if let writeSource {
       // a suspended or never started source must be resumed to cancel and release it
       if !writing { writeSource.resume() }

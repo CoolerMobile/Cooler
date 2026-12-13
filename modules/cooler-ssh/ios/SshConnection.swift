@@ -246,6 +246,7 @@ final class ExecHandler: ChannelDuplexHandler, @unchecked Sendable {
   private var accepted = false
   private var expired = false
   private var finished = false
+  private var openPending = false
   private var reply: EventLoopPromise<Void>?
   private var channel: Channel?
 
@@ -292,11 +293,27 @@ final class ExecHandler: ChannelDuplexHandler, @unchecked Sendable {
     reply.completeWith(result)
   }
 
-  /// close the channel now, or as soon as it exists, and stop waiting for a reply
-  func expire() {
+  /// the open request went out
+  func openRequested() {
+    openPending = true
+  }
+
+  /// the server answered the open, either way
+  func openAnswered() {
+    openPending = false
+  }
+
+  /**
+   * close the channel now, or as soon as it exists, and stop waiting for a reply
+   *
+   * @returns whether the server still had not answered the open
+   */
+  @discardableResult
+  func expire() -> Bool {
     expired = true
     settleReply(.failure(ChannelExpired()))
     channel?.close(promise: nil)
+    return openPending
   }
 
   func userInboundEventTriggered(context: ChannelHandlerContext, event: Any) {
@@ -581,10 +598,53 @@ private let registerAlgorithms: Void = {
   NIOSSHAlgorithms.register(publicKey: Insecure.RSA.PublicKey.self, signature: Insecure.RSA.Signature.self)
 }()
 
+/**
+ * probes the server so a dead link closes instead of being reused
+ *
+ * nio ssh only exposes tcp forwarding global requests, so this cancels a forward
+ * that never existed, servers refuse it, and any answer proves the link is alive.
+ * only touched on the connection's event loop
+ */
+private final class KeepAlive: @unchecked Sendable {
+  private var unanswered = 0
+
+  /**
+   * probe until the connection closes
+   *
+   * @param channel the connection's channel
+   * @param interval time between probes
+   * @param missed unanswered probes before the connection is closed
+   */
+  func start(on channel: Channel, interval: TimeAmount, missed: Int) {
+    let task = channel.eventLoop.scheduleRepeatedTask(initialDelay: interval, delay: interval) { _ in
+      self.probe(channel, missed: missed)
+    }
+    channel.closeFuture.whenComplete { _ in task.cancel() }
+  }
+
+  private func probe(_ channel: Channel, missed: Int) {
+    // closing goes through close future, so javascript sees a disconnect
+    guard unanswered < missed else {
+      channel.close(promise: nil)
+      return
+    }
+    guard let ssh = try? channel.pipeline.syncOperations.handler(type: NIOSSHHandler.self) else { return }
+
+    unanswered += 1
+    let reply = channel.eventLoop.makePromise(of: GlobalRequest.TCPForwardingResponse?.self)
+    reply.futureResult.whenComplete { _ in self.unanswered = 0 }
+    ssh.sendTCPForwardingRequest(.cancel(host: "localhost", port: 0), promise: reply)
+  }
+}
+
 /// one authenticated ssh connection
 final class SshConnection: @unchecked Sendable {
   /// time a stream gets for its channel to open and its requests to be accepted
   private static let startupTimeout = TimeAmount.seconds(15)
+  /// time between keepalives, the same as android
+  private static let keepAliveInterval = TimeAmount.seconds(15)
+  /// unanswered keepalives before the connection counts as dead
+  private static let keepAliveMissed = 3
 
   let id = UUID().uuidString
   let hostKey: HostKey
@@ -596,6 +656,7 @@ final class SshConnection: @unchecked Sendable {
     self.hostKey = hostKey
     self.tunnel = tunnel
     channel.closeFuture.whenComplete { _ in tunnel?.close() }
+    KeepAlive().start(on: channel, interval: Self.keepAliveInterval, missed: Self.keepAliveMissed)
   }
 
   var isActive: Bool { channel.isActive }
@@ -699,6 +760,7 @@ final class SshConnection: @unchecked Sendable {
       try await signedIn.futureResult.get()
       guard let hostKey = pin.presented else {
         channel.close(promise: nil)
+        tunnel?.close()
         throw SshFailure.connect("The server did not present a host key.")
       }
 
@@ -752,11 +814,13 @@ final class SshConnection: @unchecked Sendable {
    * @param request what the channel runs
    * @param handler output handler
    * @param deadline every wait during startup gives up once it passes
+   * @param commitsStartup disarm the deadline once the last request is accepted, for streams
    */
   private func openChannel(
     _ request: ChannelRequest,
     handler: ExecHandler,
-    deadline: ChannelDeadline
+    deadline: ChannelDeadline,
+    commitsStartup: Bool
   ) async throws -> Channel {
     guard channel.isActive else { throw SshFailure.session("The SSH connection is closed.") }
 
@@ -765,11 +829,15 @@ final class SshConnection: @unchecked Sendable {
     let child: Channel
     do {
       child = try await deadline.race(parent.eventLoop.flatSubmit {
-        parent.pipeline.handler(type: NIOSSHHandler.self).flatMap { ssh in
+        parent.pipeline.handler(type: NIOSSHHandler.self).flatMap { ssh -> EventLoopFuture<Channel> in
+          guard !deadline.isExpired else { return parent.eventLoop.makeFailedFuture(ChannelExpired()) }
+
           let promise = parent.eventLoop.makePromise(of: Channel.self)
+          handler.openRequested()
           ssh.createChannel(promise, channelType: .session) { child, _ in
             child.pipeline.addHandler(handler)
           }
+          promise.futureResult.whenComplete { _ in handler.openAnswered() }
           return promise.futureResult
         }
       }).get()
@@ -782,7 +850,7 @@ final class SshConnection: @unchecked Sendable {
     do {
       switch request {
       case .exec(let command):
-        try await sendRequest(on: child, handler: handler, deadline: deadline) {
+        try await sendRequest(on: child, handler: handler, deadline: deadline, commits: commitsStartup) {
           child.triggerUserOutboundEvent(SSHChannelRequestEvent.ExecRequest(command: command, wantReply: true))
         }
       case .shell(let cols, let rows):
@@ -799,7 +867,7 @@ final class SshConnection: @unchecked Sendable {
             )
           )
         }
-        try await sendRequest(on: child, handler: handler, deadline: deadline) {
+        try await sendRequest(on: child, handler: handler, deadline: deadline, commits: commitsStartup) {
           child.triggerUserOutboundEvent(SSHChannelRequestEvent.ShellRequest(wantReply: true))
         }
       }
@@ -825,24 +893,43 @@ final class SshConnection: @unchecked Sendable {
    * @param child child channel
    * @param handler the child's handler, which sees the answer
    * @param deadline stops the wait once it passes
+   * @param commits disarm the deadline the moment the server accepts
    * @param trigger sends the request
    */
   private func sendRequest(
     on child: Channel,
     handler: ExecHandler,
     deadline: ChannelDeadline,
+    commits: Bool = false,
     _ trigger: () -> EventLoopFuture<Void>
   ) async throws {
     guard !deadline.isExpired else { throw ChannelExpired() }
 
     let reply = try await child.eventLoop.submit {
       let promise = child.eventLoop.makePromise(of: Void.self)
+      // disarmed on the event loop as the reply lands, so expiry cannot close an accepted channel
+      if commits {
+        promise.futureResult.whenSuccess { _ in _ = deadline.disarm() }
+      }
       handler.expectReply(promise)
       return promise.futureResult
     }.get()
 
     try await deadline.race(trigger()).get()
     try await deadline.race(reply).get()
+  }
+
+  /**
+   * expire a child channel, and drop the connection if the server never answered its open
+   *
+   * nio ssh cannot cancel an unanswered open, closing the connection reclaims it and
+   * reports a disconnect, so the next attempt reconnects
+   *
+   * @param handler the child's handler
+   * @param parent the connection's channel
+   */
+  private static func expire(_ handler: ExecHandler, parent: Channel) {
+    if handler.expire() { parent.close(promise: nil) }
   }
 
   /**
@@ -855,7 +942,8 @@ final class SshConnection: @unchecked Sendable {
   func exec(_ command: String, timeoutMs: Int, limit: Int) async throws -> [String: Any] {
     let output = OutputBuffer(limit: limit)
     // child channels share the connection's event loop
-    let eventLoop = channel.eventLoop
+    let parent = channel
+    let eventLoop = parent.eventLoop
 
     return try await withCheckedThrowingContinuation { continuation in
       let once = Once(continuation)
@@ -879,13 +967,13 @@ final class SshConnection: @unchecked Sendable {
       // started before the channel opens and also ends startup, so a server that never answers still settles the caller
       let deadline = ChannelDeadline(on: eventLoop, in: .milliseconds(Int64(max(1_000, timeoutMs)))) {
         once.resume(with: .failure(SshFailure.timeout("The command timed out.")))
-        handler.expire()
+        SshConnection.expire(handler, parent: parent)
       }
       once.disarmOnResume(deadline)
 
       Task {
         do {
-          _ = try await openChannel(.exec(command), handler: handler, deadline: deadline)
+          _ = try await openChannel(.exec(command), handler: handler, deadline: deadline, commitsStartup: false)
         } catch {
           once.resume(with: .failure(error))
         }
@@ -932,16 +1020,19 @@ final class SshConnection: @unchecked Sendable {
       }
     )
 
-    let deadline = ChannelDeadline(on: channel.eventLoop, in: Self.startupTimeout) { handler.expire() }
+    let parent = channel
+    let deadline = ChannelDeadline(on: parent.eventLoop, in: Self.startupTimeout) {
+      SshConnection.expire(handler, parent: parent)
+    }
     let child: Channel
     do {
-      child = try await openChannel(request, handler: handler, deadline: deadline)
+      child = try await openChannel(request, handler: handler, deadline: deadline, commitsStartup: true)
     } catch {
       deadline.disarm()
       throw error
     }
 
-    // a running stream must outlive the startup deadline
+    // the accepted reply already disarmed it, this only catches a startup that never committed
     guard deadline.disarm() else {
       child.close(promise: nil)
       throw SshFailure.timeout("Starting the command timed out.")
