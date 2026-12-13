@@ -291,10 +291,8 @@ function LogsToolbar({
  */
 function LogInfoSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
   return (
-    <NativeForm.Sheet open={open} onDismiss={onClose} fraction={0.6}>
-      <NativeForm.Section
-        title="How Logs Work"
-        footer="The bar under the status shows the timeout budget, not completion progress.">
+    <NativeForm.Sheet title="How Logs Work" open={open} onDismiss={onClose} fraction={0.6}>
+      <NativeForm.Section footer="The bar under the status shows the timeout budget, not completion progress.">
         <NativeForm.Row
           icon="logs"
           title="One Log Snapshot"
@@ -332,7 +330,7 @@ function RequestDetailsSheet({
   const statusColors = useStatusColors()
 
   return (
-    <NativeForm.Sheet open={open} onDismiss={onClose} fraction={0.75}>
+    <NativeForm.Sheet title="Request Details" open={open} onDismiss={onClose} fraction={0.75}>
       {requests.length === 0 ? (
         <NativeForm.Empty
           icon="queued"
@@ -340,7 +338,7 @@ function RequestDetailsSheet({
           description="Log requests will appear here."
         />
       ) : (
-        <NativeForm.Section title="Request Details" footer="Up to 20 recent requests.">
+        <NativeForm.Section footer="Up to 20 recent requests.">
           {[...requests].reverse().map((request) => {
             const pending = request.state === "pending"
             const success = request.state === "success"

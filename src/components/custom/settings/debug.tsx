@@ -91,12 +91,16 @@ export const DebugNotificationSheet = ({ open, onOpenChange }: DebugNotification
   }
 
   return (
-    <NativeForm.Sheet open={open} onDismiss={close} fraction={0.5}>
+    <NativeForm.Sheet
+      title={
+        flow === "expo" ? "Remote Notification" : flow === "token" ? "Expo Push Token" : "Debug Notification"
+      }
+      open={open}
+      onDismiss={close}
+      fraction={0.5}>
       {/* flow selection */}
       {flow === null ? (
-        <NativeForm.Section
-          title="Debug Notification"
-          footer="Remote delivery runs through Expo. Printing the token lets you push to this device from your own API.">
+        <NativeForm.Section footer="Remote delivery runs through Expo. Printing the token lets you push to this device from your own API.">
           <NativeForm.Button
             icon="send"
             title="Emulate Remote Notification"
@@ -110,7 +114,6 @@ export const DebugNotificationSheet = ({ open, onOpenChange }: DebugNotification
       {flow === "expo" ? (
         <>
           <NativeForm.Section
-            title="Remote Notification"
             footer={
               schedule
                 ? "If the chosen time has already passed, it is sent immediately."
@@ -150,7 +153,7 @@ export const DebugNotificationSheet = ({ open, onOpenChange }: DebugNotification
           <NativeForm.Loading title="Requesting token…" />
         ) : (
           <>
-            <NativeForm.Section title="Expo Push Token" footer="Also printed to the console.">
+            <NativeForm.Section footer="Also printed to the console.">
               <NativeForm.Row icon="key" title="Token" subtitle={token} />
             </NativeForm.Section>
             <NativeForm.Section>

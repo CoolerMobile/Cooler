@@ -245,8 +245,12 @@ export default function SettingsScreen() {
       </NativeForm>
 
       {/* alert rules */}
-      <NativeForm.Sheet open={alertOpen} onDismiss={() => setAlertOpen(false)} fraction={0.6}>
-        <NativeForm.Section title="Alert Rules" footer="Choose which events send you a notification.">
+      <NativeForm.Sheet
+        title="Alert Rules"
+        open={alertOpen}
+        onDismiss={() => setAlertOpen(false)}
+        fraction={0.6}>
+        <NativeForm.Section footer="Choose which events send you a notification.">
           <NativeForm.Toggle
             icon="deployments"
             title="Deployments"
@@ -283,10 +287,12 @@ export default function SettingsScreen() {
       </NativeForm.Sheet>
 
       {/* quiet hours */}
-      <NativeForm.Sheet open={quietOpen} onDismiss={() => setQuietOpen(false)} fraction={0.35}>
-        <NativeForm.Section
-          title="Quiet Hours"
-          footer="Notifications are silenced between these times. Changes are saved automatically.">
+      <NativeForm.Sheet
+        title="Quiet Hours"
+        open={quietOpen}
+        onDismiss={() => setQuietOpen(false)}
+        fraction={0.35}>
+        <NativeForm.Section footer="Notifications are silenced between these times. Changes are saved automatically.">
           <NativeForm.Time
             icon="start"
             title="From"

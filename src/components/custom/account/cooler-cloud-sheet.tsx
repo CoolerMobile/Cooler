@@ -216,9 +216,13 @@ export const CoolerCloudSheet = ({ open, onOpenChange }: CoolerCloudSheetProps) 
       : "Point your camera at the CoolerCloud sign in QR code."
 
   return (
-    <NativeForm.Sheet open={open} onDismiss={close} fraction={0.7}>
+    <NativeForm.Sheet
+      title={scannerOpen ? "Scan QR Code" : "CoolerCloud"}
+      open={open}
+      onDismiss={close}
+      fraction={0.7}>
       {scannerOpen ? (
-        <NativeForm.Section title="Scan QR Code" footer={scanDescription}>
+        <NativeForm.Section footer={scanDescription}>
           {/* the camera has no native form counterpart, so it stays react native */}
           <NativeForm.Hosted height={256}>
             <CameraView
@@ -237,9 +241,7 @@ export const CoolerCloudSheet = ({ open, onOpenChange }: CoolerCloudSheetProps) 
         </NativeForm.Section>
       ) : session ? (
         <>
-          <NativeForm.Section
-            title="CoolerCloud"
-            footer="Your account is linked. Coolify events are delivered to this device as push notifications.">
+          <NativeForm.Section footer="Your account is linked. Coolify events are delivered to this device as push notifications.">
             <NativeForm.Row
               icon="account"
               title={session.user.name ?? "Signed In"}
@@ -309,9 +311,7 @@ export const CoolerCloudSheet = ({ open, onOpenChange }: CoolerCloudSheetProps) 
         </>
       ) : (
         <>
-          <NativeForm.Section
-            title="CoolerCloud"
-            footer="Sign in to receive Coolify notifications through CoolerBridge, even when the app is closed.">
+          <NativeForm.Section footer="Sign in to receive Coolify notifications through CoolerBridge, even when the app is closed.">
             <NativeForm.Button
               icon="cloud"
               title={busy ? "Signing In…" : "Continue with CoolerCloud"}

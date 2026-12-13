@@ -12,8 +12,8 @@ type SourceCodeSheetProps = {
  * native sheet about the source code and how data is handled
  */
 export const SourceCodeSheet = ({ open, onOpenChange }: SourceCodeSheetProps) => (
-  <NativeForm.Sheet open={open} onDismiss={() => onOpenChange(false)} fraction={0.75}>
-    <NativeForm.Section title="Source Code">
+  <NativeForm.Sheet title="Source Code" open={open} onDismiss={() => onOpenChange(false)} fraction={0.75}>
+    <NativeForm.Section>
       <NativeForm.Row
         icon="github"
         title="Completely Open Source"
