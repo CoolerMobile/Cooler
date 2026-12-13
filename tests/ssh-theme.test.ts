@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test"
 import { lineSpans, TerminalEmulator } from "@/lib/ssh/terminal"
 import {
   createRowEncoder,
+  MAX_ENCODED_STYLES,
   resolveColor,
   spanColors,
   TERMINAL_THEME,
@@ -66,13 +67,57 @@ describe("createRowEncoder", () => {
     const [first, second] = terminal.snapshot().lines.map((line) => lineSpans(line))
 
     const encoded = encoder.encode(first)
-    const table = encoder.styles()
+    const palette = encoder.palette()
     expect(encoder.encode(first)).toBe(encoded)
 
     encoder.encode(second)
-    expect(encoder.styles()).toBe(table)
+    expect(encoder.palette()).toBe(palette)
 
     encoder.encode(lineSpans(terminal.snapshot().lines[0], 0))
-    expect(encoder.styles()).not.toBe(table)
+    const grown = encoder.palette()
+    expect(grown).not.toBe(palette)
+    expect(grown).toHaveLength(palette.length + 1)
+    expect(grown.slice(0, palette.length)).toEqual(palette)
+  })
+
+  test("starts the style table over at a frame once it passes its limit", () => {
+    const encoder = createRowEncoder()
+    const terminal = new TerminalEmulator(4, 1)
+    const rowWithColor = (red: number) => {
+      terminal.write(`\x1b[2J\x1b[H\x1b[38;2;${red % 256};${Math.floor(red / 256)};0mx`)
+      return lineSpans(terminal.snapshot().lines[0])
+    }
+
+    for (let red = 0; red <= MAX_ENCODED_STYLES; red++) encoder.encode(rowWithColor(red))
+    expect(encoder.styles().length).toBeGreaterThan(MAX_ENCODED_STYLES)
+
+    // within a frame nothing moves, the next frame starts a fresh table
+    encoder.startFrame()
+    expect(encoder.styles()).toHaveLength(0)
+    const row = encoder.encode(rowWithColor(7))
+    const palette = encoder.palette()
+    expect(palette).toHaveLength(encoder.styles().length)
+    for (let index = 2; index < row.runs.length; index += 3)
+      expect(row.runs[index]).toBeLessThan(palette.length)
+  })
+})
+
+describe("indexed colors", () => {
+  test("ignores palette indexes outside 0 to 255", () => {
+    const terminal = new TerminalEmulator(8, 1)
+    terminal.write("\x1b[38;5;-1ma\x1b[48;5;300mb")
+    const [first, second] = terminal.snapshot().lines[0].cells
+    expect(first.style.fg).toBeNull()
+    expect(second.style.bg).toBeNull()
+  })
+
+  test("resolves any number without throwing", () => {
+    expect(resolveColor(-1, "#000000")).toBe("#000000")
+    expect(resolveColor(256, "#000000")).toBe("#000000")
+    expect(resolveColor(1.5, "#000000")).toBe("#000000")
+    expect(resolveColor(196, "#000000")).toBe("#ff0000")
+    expect(() =>
+      spanColors({ ...styleOf("\x1b[2m"), fg: -1 }, false, false)
+    ).not.toThrow()
   })
 })

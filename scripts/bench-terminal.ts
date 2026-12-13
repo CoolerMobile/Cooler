@@ -4,6 +4,7 @@ import {
   TerminalEmulator,
   type TerminalSnapshot,
 } from "@/lib/ssh/terminal"
+import { createRowEncoder } from "@/lib/ssh/theme"
 
 /**
  * terminal pipeline benchmarks
@@ -45,31 +46,43 @@ export const logLines = (count: number): string => {
   return out
 }
 
+/** caches the terminal view keeps across frames */
+export type FrameCaches = {
+  spans: ReturnType<typeof createSpanCache>
+  rows: ReturnType<typeof createRowEncoder>
+}
+
+/** fresh caches, shared by the frames of one benchmark */
+export const frameCaches = (): FrameCaches => ({
+  spans: createSpanCache(),
+  rows: createRowEncoder(),
+})
+
 /**
- * what the terminal view prepares for each frame: drawn lines, spans and selection
+ * what the terminal view prepares for each frame: drawn lines, spans, selection
+ * and the rows and style table the native renderer takes
  *
  * @param snapshot terminal snapshot
- * @param cache span cache shared across frames
+ * @param caches caches shared across frames
  *
- * @returns number of spans produced, so the work is not optimized away
+ * @returns number of runs produced, so the work is not optimized away
  */
-export const prepareFrame = (
-  snapshot: TerminalSnapshot,
-  cache: ReturnType<typeof createSpanCache>
-): number => {
+export const prepareFrame = (snapshot: TerminalSnapshot, caches: FrameCaches): number => {
   const first = Math.max(0, snapshot.lines.length - DRAWN)
   const drawn = snapshot.lines.slice(first)
-  cache.prune(new Set(drawn.map((line) => line.id)))
+  caches.spans.prune(new Set(drawn.map((line) => line.id)))
+  caches.rows.startFrame()
   const ranges = selectionRanges(drawn, null)
-  let spans = 0
+  let runs = 0
   drawn.forEach((line, offset) => {
-    spans += cache.spansFor(
+    const spans = caches.spans.spansFor(
       line,
       first + offset === snapshot.cursor.line ? snapshot.cursor.col : null,
       ranges.get(line.id) ?? null
-    ).length
+    )
+    runs += caches.rows.encode(spans).runs.length
   })
-  return spans
+  return runs + caches.rows.palette().length
 }
 
 /**
@@ -123,7 +136,7 @@ export const runBenchmarks = (): BenchResult => {
   // a shell with full scrollback where one keystroke changed the prompt line
   const shell = new TerminalEmulator(COLS, ROWS)
   shell.write(logLines(1_200))
-  const shellCache = createSpanCache()
+  const shellCache = frameCaches()
   prepareFrame(shell.snapshot(), shellCache)
   const keystrokes = 500
   const keystrokeMs = time(() => {
@@ -136,7 +149,7 @@ export const runBenchmarks = (): BenchResult => {
   // a tui where every drawn line changes each frame
   const redraw = new TerminalEmulator(COLS, ROWS)
   redraw.write("\x1b[?1049h")
-  const redrawCache = createSpanCache()
+  const redrawCache = frameCaches()
   const redraws = 300
   const redrawMs = time(() => {
     for (let index = 0; index < redraws; index++) {

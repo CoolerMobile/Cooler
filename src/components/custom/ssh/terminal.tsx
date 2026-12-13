@@ -516,6 +516,8 @@ export const TerminalView = forwardRef<TerminalViewHandle, TerminalViewProps>(
       const startedAt = perfEnabled ? performance.now() : 0
       const cache = spanCacheRef.current!
       const encoder = encoderRef.current!
+      // the style table may start over here, before any row of this frame is encoded
+      encoder.startFrame()
       const showCursor = focused && snapshot.cursorVisible && !selection
       const visible = drawn.slice(windowStart, windowEnd)
       cache.prune(new Set(visible.map((line) => line.id)))

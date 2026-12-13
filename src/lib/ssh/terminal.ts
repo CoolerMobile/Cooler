@@ -742,7 +742,9 @@ export class TerminalEmulator {
         const kind = values[index + 1]
         let color: TerminalColor | undefined
         if (kind === 5) {
-          color = values[index + 2] ?? 0
+          // only the 256 color palette exists, anything else leaves the color as it was
+          const palette = values[index + 2] ?? 0
+          if (Number.isInteger(palette) && palette >= 0 && palette <= 255) color = palette
           index += 2
         } else if (kind === 2) {
           color = `#${hex(values[index + 2] ?? 0)}${hex(values[index + 3] ?? 0)}${hex(values[index + 4] ?? 0)}`

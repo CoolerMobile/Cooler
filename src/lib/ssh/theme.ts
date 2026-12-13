@@ -40,6 +40,8 @@ const toHex = (value: number) => value.toString(16).padStart(2, "0")
 export const resolveColor = (color: TerminalColor, fallback: string): string => {
   if (color === null) return fallback
   if (typeof color === "string") return color
+  // anything outside the 256 color palette has no color, rather than an undefined one
+  if (!Number.isInteger(color) || color < 0 || color > 255) return fallback
   if (color < 16) return TERMINAL_THEME.palette[color]
   if (color < 232) {
     const index = color - 16
@@ -105,18 +107,23 @@ export type EncodedRow = {
   runs: number[]
 }
 
+// styles kept before the table starts over, truecolor output would otherwise grow it forever
+export const MAX_ENCODED_STYLES = 512
+
 /**
  * encodes rows for the native renderer
  *
  * styles are registered once and referenced by index, encoded rows are
- * cached by their spans, which only change when a row does
+ * cached by their spans, which only change when a row does. the table only
+ * grows, and starts over at a frame boundary once it passes
+ * `MAX_ENCODED_STYLES`, so every row of a frame shares one table
  *
  * @returns encoder holding the style table
  */
 export const createRowEncoder = () => {
-  const indexes = new Map<TerminalStyle, Map<number, number>>()
+  let indexes = new Map<TerminalStyle, Map<number, number>>()
   let styles: SpanColors[] = []
-  const rows = new WeakMap<TerminalSpan[], EncodedRow>()
+  let rows = new WeakMap<TerminalSpan[], EncodedRow>()
 
   const styleIndex = (span: TerminalSpan): number => {
     const flags = (span.cursor ? 1 : 0) | (span.selected ? 2 : 0)
@@ -129,8 +136,7 @@ export const createRowEncoder = () => {
     let index = byFlags.get(flags)
     if (index === undefined) {
       index = styles.length
-      // a new array, so the native view sees the table changed
-      styles = [...styles, spanColors(span.style, span.cursor, span.selected)]
+      styles.push(spanColors(span.style, span.cursor, span.selected))
       byFlags.set(flags, index)
     }
     return index
@@ -165,27 +171,45 @@ export const createRowEncoder = () => {
     return row
   }
 
+  let entries: string[] = []
   let palette: string[] = []
-  let paletteSize = 0
 
   return {
     encode,
-    /** the style table, a new array whenever a style is added */
-    styles: () => styles,
+    /**
+     * start a frame, the table starts over here once it grew too large
+     *
+     * rows encoded before are re-encoded on their next use, so indexes of one
+     * frame never mix two tables
+     */
+    startFrame: () => {
+      if (styles.length <= MAX_ENCODED_STYLES) return
+      indexes = new Map()
+      styles = []
+      rows = new WeakMap()
+      entries = []
+    },
+    /** the style table, for inspection */
+    styles: (): readonly SpanColors[] => styles,
     /**
      * the style table as the native renderer takes it, one `fg|bg|flags` entry per
      * style, where flags add 1 for bold, 2 for italic and 4 for underline
      *
-     * plain strings, since expo drops a prop whose records fail to convert
+     * plain strings, since expo drops a prop whose records fail to convert. a
+     * new array whenever the table changed, so the native view sees it
      */
     palette: () => {
-      if (paletteSize !== styles.length) {
-        palette = styles.map(
-          (style) =>
-            `${style.fg}|${style.bg ?? ""}|${(style.bold ? 1 : 0) | (style.italic ? 2 : 0) | (style.underline ? 4 : 0)}`
+      if (entries.length === styles.length && palette.length === styles.length)
+        return palette
+
+      // only the new styles are formatted
+      for (let index = entries.length; index < styles.length; index++) {
+        const style = styles[index]
+        entries.push(
+          `${style.fg}|${style.bg ?? ""}|${(style.bold ? 1 : 0) | (style.italic ? 2 : 0) | (style.underline ? 4 : 0)}`
         )
-        paletteSize = styles.length
       }
+      palette = entries.slice()
       return palette
     },
   }
