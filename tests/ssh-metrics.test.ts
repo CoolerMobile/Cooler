@@ -230,6 +230,25 @@ describe("ssh helpers", () => {
     expect(error).toBeInstanceOf(SshError)
     expect(error.code).toBe("ERR_SSH_HOST_KEY_MISMATCH")
     expect(error.fingerprint).toBe("SHA256:abc+/123")
+    expect(error.algorithm).toBeNull()
+  })
+
+  test("reads the presented key type, so a rebuilt server can be pinned with it", () => {
+    const mismatch = (message: string) =>
+      toSshError(Object.assign(new Error(message), { code: "ERR_SSH_HOST_KEY_MISMATCH" }))
+
+    const error = mismatch(
+      "The server's host key changed (ecdsa-sha2-nistp256 SHA256:abc+/123)."
+    )
+    expect(error.fingerprint).toBe("SHA256:abc+/123")
+    expect(error.algorithm).toBe("ecdsa-sha2-nistp256")
+
+    expect(
+      mismatch("The server's host key changed (unknown SHA256:abc).").algorithm
+    ).toBeNull()
+    expect(
+      mismatch("The server's host key changed (ssh-ed25519 SHA256:abc).").algorithm
+    ).toBe("ssh-ed25519")
   })
 
   test("never surfaces unknown native messages", () => {

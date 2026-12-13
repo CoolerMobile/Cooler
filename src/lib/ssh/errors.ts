@@ -15,7 +15,9 @@ export class SshError extends Error {
     readonly code: SshErrorKind,
     message: string,
     /** fingerprint the server presented, set for host key mismatches */
-    readonly fingerprint: string | null = null
+    readonly fingerprint: string | null = null,
+    /** key type the server presented, set for host key mismatches when known */
+    readonly algorithm: string | null = null
   ) {
     super(message)
     this.name = "SshError"
@@ -64,11 +66,14 @@ export const toSshError = (error: unknown): SshError => {
   const message =
     error instanceof Error ? nativeErrorMessage(error.message) : "The SSH request failed."
   if (typeof code === "string" && NATIVE_CODES.includes(code)) {
-    const fingerprint =
-      code === "ERR_SSH_HOST_KEY_MISMATCH"
-        ? (message.match(/SHA256:[A-Za-z0-9+/]+/)?.[0] ?? null)
-        : null
-    return new SshError(code as SshErrorCode, message, fingerprint)
+    if (code !== "ERR_SSH_HOST_KEY_MISMATCH")
+      return new SshError(code as SshErrorCode, message)
+
+    // the module reports `(<algorithm> SHA256:...)`, the type lets a rebuilt server be pinned with its new key type
+    const match = message.match(/\((?:([\w@.+-]+)\s+)?(SHA256:[A-Za-z0-9+/]+)\)/)
+    const algorithm = match?.[1] && match[1] !== "unknown" ? match[1] : null
+    const fingerprint = match?.[2] ?? message.match(/SHA256:[A-Za-z0-9+/]+/)?.[0] ?? null
+    return new SshError(code, message, fingerprint, algorithm)
   }
 
   return new SshError("ERR_SSH_CONNECT", "The SSH request failed.")

@@ -3,9 +3,16 @@ import { coolifyGet } from "@/lib/coolify/request"
 import { isDemoServer } from "@/lib/demo/runtime"
 import { cloudflareHostname, sshHostFor } from "@/lib/ssh/address"
 import { SshError } from "@/lib/ssh/errors"
-import { deleteSshSecret, readSshSecret, writeSshSecret } from "@/lib/ssh/secrets"
+import {
+  cleanupSshSecrets,
+  deleteSshSecret,
+  readSshSecret,
+  releaseSshSecret,
+  retireSshSecret,
+  writeSshSecret,
+} from "@/lib/ssh/secrets"
 import { useDataStore } from "@/lib/stores/data"
-import { useSshStore } from "@/lib/stores/ssh"
+import { useSshHydration, useSshStore } from "@/lib/stores/ssh"
 import type { Instance } from "@/lib/types/coolify"
 import type { SshCredential, SshHostKey } from "@/lib/types/ssh"
 import { FetchError } from "ofetch"
@@ -127,7 +134,9 @@ export const saveSshCredential = async (
   }
 
   const previous = useSshStore.getState().credentials[input.instanceId]
-  const previousSecret = previous ? await readSshSecret(input.instanceId) : null
+  const previousSecret = previous
+    ? await readSshSecret(input.instanceId, previous.secretGeneration ?? null)
+    : null
   const passphrase = input.passphrase?.length ? input.passphrase : null
 
   // omitted proxy settings carry over, so importing again keeps a configured tunnel
@@ -140,10 +149,16 @@ export const saveSshCredential = async (
     const hostname = cloudflareHostname(input.proxy.hostname)
     if (!hostname)
       throw new SshError("ERR_SSH_NOT_CONFIGURED", "Enter the Cloudflare hostname.")
+    const clientId = input.proxy.clientId?.trim() || null
+
+    // the token is sent before the server is verified, so a saved secret only goes back to the same tunnel and token
+    const sameToken =
+      previous?.proxy?.hostname === hostname && previous.proxy.clientId === clientId
     if (input.proxy.clientSecret !== undefined) {
       proxyClientSecret = input.proxy.clientSecret?.trim() || null
+    } else if (!sameToken) {
+      proxyClientSecret = null
     }
-    const clientId = input.proxy.clientId?.trim() || null
     if (!clientId) proxyClientSecret = null
     proxy = {
       type: "cloudflare",
@@ -153,27 +168,53 @@ export const saveSshCredential = async (
     }
   }
 
-  const keepsHostKey =
-    previous?.host === host &&
-    previous.port === input.port &&
-    previous.proxy?.hostname === proxy?.hostname
+  // the new key is written beside the old one, which stays until the credential points at it
+  const generation = await writeSshSecret(input.instanceId, {
+    privateKey,
+    passphrase,
+    proxyClientSecret,
+  })
 
-  await writeSshSecret(input.instanceId, { privateKey, passphrase, proxyClientSecret })
+  let replaced: SshCredential | undefined
+  let credential: SshCredential
+  try {
+    // compared with the credential as it is now, a pin learned while saving is kept
+    replaced = useSshStore.getState().credentials[input.instanceId]
+    const keepsHostKey =
+      replaced?.host === host &&
+      replaced.port === input.port &&
+      replaced.proxy?.hostname === proxy?.hostname
 
-  const credential: SshCredential = {
-    instanceId: input.instanceId,
-    connectionId: instance.connectionId,
-    host,
-    port: input.port,
-    username,
-    source,
-    coolifyKeyUuid,
-    hasPassphrase: passphrase !== null,
-    proxy,
-    hostKey: keepsHostKey ? previous.hostKey : null,
-    updatedAt: Date.now(),
+    credential = {
+      instanceId: input.instanceId,
+      connectionId: instance.connectionId,
+      host,
+      port: input.port,
+      username,
+      source,
+      coolifyKeyUuid,
+      hasPassphrase: passphrase !== null,
+      proxy,
+      hostKey: keepsHostKey ? (replaced?.hostKey ?? null) : null,
+      secretGeneration: generation,
+      updatedAt: Date.now(),
+    }
+    await useSshStore.getState().commitCredential(credential)
+  } catch (error) {
+    await retireSshSecret(input.instanceId, generation).catch(() => undefined)
+    throw error instanceof SshError
+      ? error
+      : new SshError("ERR_SSH_NOT_CONFIGURED", "Could not save the SSH settings.")
+  } finally {
+    releaseSshSecret(input.instanceId, generation)
   }
-  useSshStore.getState().setCredential(credential)
+
+  // the old key goes only once the new one is saved, a failure leaves it for cleanup
+  if (replaced) {
+    void retireSshSecret(input.instanceId, replaced.secretGeneration ?? null).catch(
+      (error) => console.warn("[ssh] could not delete the previous key:", error)
+    )
+  }
   notify(input.instanceId)
 
   return credential
@@ -192,7 +233,9 @@ export const updateSshSettings = async (
   settings: SshSettingsInput
 ): Promise<SshCredential> => {
   const previous = useSshStore.getState().credentials[instanceId]
-  const secret = await readSshSecret(instanceId)
+  const secret = previous
+    ? await readSshSecret(instanceId, previous.secretGeneration ?? null)
+    : null
   if (!previous || !secret) {
     throw new SshError("ERR_SSH_NOT_CONFIGURED", "Set up SSH for this server first.")
   }
@@ -209,16 +252,47 @@ export const updateSshSettings = async (
   )
 }
 
+const removals = new Map<string, Promise<void>>()
+
 /**
  * forget a credential and delete its key
  *
+ * open sessions close first. the credential stays listed until its key is
+ * gone, so a failed deletion can be retried from the same screen
+ *
  * @param instanceId scoped coolify server id
  */
-export const removeSshCredential = async (instanceId: string): Promise<void> => {
-  useSshStore.getState().removeCredential(instanceId)
-  notify(instanceId)
-  await deleteSshSecret(instanceId)
+export const removeSshCredential = (instanceId: string): Promise<void> => {
+  const running = removals.get(instanceId)
+  if (running) return running
+
+  const removal = (async () => {
+    notify(instanceId)
+    try {
+      await deleteSshSecret(instanceId)
+      await useSshStore.getState().removeCredential(instanceId)
+    } catch (error) {
+      throw error instanceof SshError
+        ? error
+        : new SshError(
+            "ERR_SSH_NOT_CONFIGURED",
+            "Could not delete the SSH key from this device. Try again."
+          )
+    }
+    notify(instanceId)
+  })().finally(() => removals.delete(instanceId))
+
+  removals.set(instanceId, removal)
+  return removal
 }
+
+/**
+ * whether a credential is being removed, its key may already be partly gone
+ *
+ * @param instanceId scoped coolify server id
+ */
+export const isSshCredentialRemoving = (instanceId: string): boolean =>
+  removals.has(instanceId)
 
 /**
  * trust a host key after the user confirmed it, e.g. after a server was rebuilt
@@ -313,22 +387,39 @@ export const importCoolifySshCredential = async (
   }
 }
 
+let cleanedUp = false
+
 /**
  * delete credentials of coolify connections that were removed
  *
- * runs whenever either store changes, once both have loaded
+ * runs whenever either store changes, once both have loaded. a removal that
+ * failed keeps its credential, so the next run tries again. once per launch,
+ * keys left behind by interrupted saves or removals are deleted too
  */
 const pruneOrphanedCredentials = () => {
   const data = useDataStore.getState()
   const ssh = useSshStore.getState()
-  if (!data.hasHydrated || !ssh.hasHydrated) return
+  if (!data.hasHydrated || useSshHydration.getState().status !== "ready") return
 
   const connectionIds = new Set(data.servers.map((server) => server.id))
   for (const credential of Object.values(ssh.credentials)) {
-    if (!connectionIds.has(credential.connectionId))
-      void removeSshCredential(credential.instanceId)
+    if (
+      !connectionIds.has(credential.connectionId) &&
+      !removals.has(credential.instanceId)
+    )
+      void removeSshCredential(credential.instanceId).catch((error) =>
+        console.warn("[ssh] could not remove a credential:", error)
+      )
   }
+
+  if (cleanedUp) return
+  cleanedUp = true
+  void cleanupSshSecrets(
+    (instanceId, generation) =>
+      useSshStore.getState().credentials[instanceId]?.secretGeneration === generation
+  ).catch((error) => console.warn("[ssh] key cleanup failed:", error))
 }
 
 useDataStore.subscribe(pruneOrphanedCredentials)
 useSshStore.subscribe(pruneOrphanedCredentials)
+useSshHydration.subscribe(pruneOrphanedCredentials)

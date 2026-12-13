@@ -9,7 +9,7 @@ import {
   type SshSettingsInput,
 } from "@/lib/ssh/credentials"
 import { SshError, toSshError } from "@/lib/ssh/errors"
-import { useSshStore } from "@/lib/stores/ssh"
+import { retrySshHydration, useSshHydration, useSshStore } from "@/lib/stores/ssh"
 import type { SshCredential, SshHostKey } from "@/lib/types/ssh"
 import { useCallback, useState } from "react"
 
@@ -35,7 +35,7 @@ export const useSshAccess = (instanceId: string | undefined) => {
   const credential = useSshStore((state): SshCredential | null =>
     instanceId ? (state.credentials[instanceId] ?? null) : null
   )
-  const hasHydrated = useSshStore((state) => state.hasHydrated)
+  const hydration = useSshHydration((state) => state.status)
   const [isBusy, setIsBusy] = useState(false)
   const [error, setError] = useState<SshError | null>(null)
 
@@ -117,13 +117,15 @@ export const useSshAccess = (instanceId: string | undefined) => {
             "There is no new host key to trust."
           )
 
+        // the type of the key being trusted, a rebuilt server may use a different one
         trustSshHostKey(id, {
           fingerprint,
-          algorithm: hostKey?.algorithm ?? credential?.hostKey?.algorithm ?? "unknown",
+          algorithm:
+            hostKey?.algorithm ?? (hostKey ? null : error?.algorithm) ?? "unknown",
         })
         return testSshConnection(id)
       }),
-    [credential?.hostKey?.algorithm, error?.fingerprint, run]
+    [error?.algorithm, error?.fingerprint, run]
   )
 
   /**
@@ -144,7 +146,10 @@ export const useSshAccess = (instanceId: string | undefined) => {
   return {
     /** whether this build includes ssh, it is missing in expo go */
     isAvailable: isSshAvailable(),
-    isLoading: !hasHydrated,
+    isLoading: hydration === "loading",
+    /** saved settings could not be read, see `retryLoading` */
+    loadFailed: hydration === "failed",
+    retryLoading: retrySshHydration,
     isConfigured: credential !== null,
     credential,
     isBusy,

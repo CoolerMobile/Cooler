@@ -49,5 +49,11 @@ export type SshCredential = {
   proxy: SshProxy | null
   /** trusted host key, pinned on first connect */
   hostKey: SshHostKeyPin | null
+  /**
+   * keychain generation holding the key, see `@/lib/ssh/secrets`
+   *
+   * missing on credentials saved by the first version, which used one fixed key
+   */
+  secretGeneration?: string | null
   updatedAt: number
 }

@@ -1,4 +1,4 @@
-import { onSshCredentialChange } from "@/lib/ssh/credentials"
+import { isSshCredentialRemoving, onSshCredentialChange } from "@/lib/ssh/credentials"
 import { SshError, toSshError } from "@/lib/ssh/errors"
 import { readSshSecret } from "@/lib/ssh/secrets"
 import { useSshStore } from "@/lib/stores/ssh"
@@ -167,14 +167,15 @@ onSshCredentialChange((instanceId) => {
  * @returns native session id and host key
  */
 const connect = async (
-  instanceId: string
+  pooled: Pooled
 ): Promise<{ sessionId: string; hostKey: SshHostKey }> => {
+  const { instanceId } = pooled
   const native = requireModule()
   const credential = useSshStore.getState().credentials[instanceId]
-  if (!credential)
+  if (!credential || isSshCredentialRemoving(instanceId))
     throw new SshError("ERR_SSH_NOT_CONFIGURED", "SSH isn't set up for this server.")
 
-  const secret = await readSshSecret(instanceId)
+  const secret = await readSshSecret(instanceId, credential.secretGeneration ?? null)
   if (!secret)
     throw new SshError(
       "ERR_SSH_NOT_CONFIGURED",
@@ -204,11 +205,11 @@ const connect = async (
         : null,
     })
 
-    // trust on first use, later connections must present the same key
-    if (!credential.hostKey) {
+    // trust on first use, only while this attempt still belongs to the saved credential
+    if (!credential.hostKey && pool.get(instanceId) === pooled) {
       useSshStore
         .getState()
-        .pinHostKey(instanceId, { ...result.hostKey, pinnedAt: Date.now() })
+        .pinHostKey(instanceId, { ...result.hostKey, pinnedAt: Date.now() }, credential)
     }
 
     return result
@@ -228,7 +229,7 @@ const ensureSession = (pooled: Pooled): Promise<string> => {
   if (pooled.sessionId && CoolerSsh?.isConnected(pooled.sessionId))
     return Promise.resolve(pooled.sessionId)
 
-  pooled.connecting ??= connect(pooled.instanceId)
+  pooled.connecting ??= connect(pooled)
     .then(({ sessionId, hostKey }) => {
       // the entry may have been dropped while connecting, e.g. after a credential change
       if (pool.get(pooled.instanceId) !== pooled) {
