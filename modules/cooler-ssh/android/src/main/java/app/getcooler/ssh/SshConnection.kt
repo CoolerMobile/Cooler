@@ -249,7 +249,11 @@ class SshConnection private constructor(private val client: SSHClient, val hostK
   val id: String = UUID.randomUUID().toString()
   private val readers = Executors.newCachedThreadPool()
 
-  val isActive: Boolean get() = client.isConnected && client.isAuthenticated
+  /** set as soon as close starts, while the disconnect itself runs in the background */
+  private val closing = AtomicBoolean(false)
+
+  /** a closing connection counts as gone, so it is never handed out again */
+  val isActive: Boolean get() = !closing.get() && client.isConnected && client.isAuthenticated
 
   companion object {
     private const val READ_CHUNK = 8 * 1024
@@ -273,6 +277,11 @@ class SshConnection private constructor(private val client: SSHClient, val hostK
 
       // keepalive requests expect a reply, so a dead link is noticed instead of reused
       val client = SSHClient(DefaultConfig().apply { keepAliveProvider = KeepAliveProvider.KEEP_ALIVE })
+      // sshj only starts the keepalive thread on connect when the interval is already set
+      val keepAlive = client.connection.keepAlive
+      keepAlive.keepAliveInterval = KEEP_ALIVE_SECONDS
+      // the transport dies after this many unanswered requests, which reports the disconnect
+      (keepAlive as? KeepAliveRunner)?.maxAliveCount = KEEP_ALIVE_MISSED
       val pin = HostKeyPin(options.hostKeyFingerprint, options.hostKeyAlgorithm)
       client.addHostKeyVerifier(pin)
       client.connectTimeout = options.timeoutMs.coerceAtLeast(1_000)
@@ -336,10 +345,6 @@ class SshConnection private constructor(private val client: SSHClient, val hostK
         throw SshException.auth("Signing in to the server failed.", error)
       }
 
-      val keepAlive = client.connection.keepAlive
-      keepAlive.keepAliveInterval = KEEP_ALIVE_SECONDS
-      // the transport dies after this many unanswered requests, which reports the disconnect
-      (keepAlive as? KeepAliveRunner)?.maxAliveCount = KEEP_ALIVE_MISSED
       val hostKey = pin.presented ?: run {
         client.disconnectQuietly()
         throw SshException.connect("The server did not present a host key.")
@@ -381,8 +386,6 @@ class SshConnection private constructor(private val client: SSHClient, val hostK
     client.transport.setDisconnectListener { _, _ -> callback() }
   }
 
-  private val closing = AtomicBoolean(false)
-
   /** disconnect once, off the caller thread since sshj may wait on the socket */
   fun close() {
     if (!closing.compareAndSet(false, true)) return
@@ -394,13 +397,16 @@ class SshConnection private constructor(private val client: SSHClient, val hostK
 
   private fun startSession(): Session {
     if (!isActive) throw SshException.session("The SSH connection is closed.")
-    return try {
+    val session = try {
       client.startSession()
     } catch (error: Exception) {
       // sshj keeps an unanswered channel open registered, so the connection is not reused
       if (isTimeout(error)) dropInBackground()
       throw SshException.session("Could not open an SSH channel.", error)
     }
+    // close started while the channel opened, the disconnect tears the channel down
+    if (closing.get()) throw SshException.session("The SSH connection is closed.")
+    return session
   }
 
   /**
@@ -589,22 +595,27 @@ class SshConnection private constructor(private val client: SSHClient, val hostK
     }
 
     val stderrDone = CountDownLatch(1)
-    readers.execute {
-      try {
-        pump(stderr, "stderr")
-      } finally {
-        stderrDone.countDown()
+    try {
+      readers.execute {
+        try {
+          pump(stderr, "stderr")
+        } finally {
+          stderrDone.countDown()
+        }
       }
-    }
-    readers.execute {
-      pump(stdout, "stdout")
-      runCatching { channel.join(5, TimeUnit.SECONDS) }
-      val status = runCatching { exitStatus() }.getOrNull()
-      runCatching { session.close() }
-      // closing the session ends stderr too, so this wait is short
-      runCatching { stderrDone.await(5, TimeUnit.SECONDS) }
-      // everything buffered goes out before the end event
-      output.finish { onEnd(status) }
+      readers.execute {
+        pump(stdout, "stdout")
+        runCatching { channel.join(5, TimeUnit.SECONDS) }
+        val status = runCatching { exitStatus() }.getOrNull()
+        runCatching { session.close() }
+        // closing the session ends stderr too, so this wait is short
+        runCatching { stderrDone.await(5, TimeUnit.SECONDS) }
+        // everything buffered goes out before the end event
+        output.finish { onEnd(status) }
+      }
+    } catch (error: RejectedExecutionException) {
+      // the connection closed while the stream started, the disconnect tears the channel down
+      throw SshException.session("The SSH connection is closed.", error)
     }
   }
 
