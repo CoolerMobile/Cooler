@@ -248,6 +248,23 @@ export const versionCodes = async (track = "internal"): Promise<number[]> => {
     .filter((code) => Number.isInteger(code) && code > 0)
 }
 
+/**
+ * the newest version code on a track, the bundle the last upload added
+ *
+ * a track keeps older releases (internal still holds the one production got), so
+ * supply has to be told which release a listing or promotion is about
+ *
+ * @param track play track
+ *
+ * @returns {Promise<number>} version code
+ */
+export const newestVersionCode = async (track = "internal"): Promise<number> => {
+  const codes = await versionCodes(track)
+  if (!codes.length)
+    throw new PlayError(`No release on the ${track} track. Upload one first with scripts/submit-android.ts.`)
+  return Math.max(...codes)
+}
+
 // the listing, images and screenshots stay untouched
 const skipListing = [
   "--skip_upload_metadata",
@@ -319,19 +336,21 @@ export const upload = async (aab: string, options: { listing?: boolean; dryRun?:
  * @returns {Promise<ReleaseStatus>} the status the promoted release got
  */
 export const promote = async (to = "production", options: { dryRun?: boolean } = {}): Promise<ReleaseStatus> => {
-  // from: the status of the internal release to pick (rolled out, or a draft
-  // when the upload fell back); to: the status the promoted release gets
-  const attempt = (from: ReleaseStatus, to_: ReleaseStatus) =>
+  // picked by version code, the internal track also keeps older releases, rolled out or drafts
+  const versionCode = await newestVersionCode("internal")
+
+  // the status the promoted release gets
+  const attempt = (status: ReleaseStatus) =>
     supply(
       [
         "--track",
         "internal",
-        "--release_status",
-        from,
+        "--version_code",
+        String(versionCode),
         "--track_promote_to",
         to,
         "--track_promote_release_status",
-        to_,
+        status,
         "--skip_upload_changelogs",
         "true",
         ...skipListing,
@@ -339,23 +358,16 @@ export const promote = async (to = "production", options: { dryRun?: boolean } =
       Boolean(options.dryRun)
     )
 
-  const noRelease = (error: unknown) => error instanceof PlayError && /doesn't have any releases/i.test(error.message)
-
-  for (const from of ["completed", "draft"] as const) {
-    try {
-      await attempt(from, "completed")
-      return "completed"
-    } catch (error) {
-      // no internal release with this status, try the other one
-      if (noRelease(error)) continue
-      if (!draftOnly(error)) throw error
-      // a never published app takes the promotion only as a draft
-      console.log("Google Play only accepts drafts until the app is published, promoting as a draft.")
-      await attempt(from, "draft")
-      return "draft"
-    }
+  try {
+    await attempt("completed")
+    return "completed"
+  } catch (error) {
+    if (!draftOnly(error)) throw error
+    // a never published app takes the promotion only as a draft
+    console.log("Google Play only accepts drafts until the app is published, promoting as a draft.")
+    await attempt("draft")
+    return "draft"
   }
-  throw new PlayError("No release on the internal track to promote. Upload one first with scripts/submit-android.ts.")
 }
 
 /**
@@ -366,12 +378,16 @@ export const promote = async (to = "production", options: { dryRun?: boolean } =
  */
 export const listing = async (options: { dryRun?: boolean } = {}) => {
   checkListing()
+  // supply attaches the listing to one release, the track keeps older ones too
+  const versionCode = await newestVersionCode("internal")
   const staged = stageMetadata()
   try {
     await supply(
       [
         "--track",
         "internal",
+        "--version_code",
+        String(versionCode),
         "--metadata_path",
         staged.path,
         "--skip_upload_aab",
