@@ -502,3 +502,82 @@ export const deploymentLogEntries = (input: {
 
   return entries
 }
+
+/** a sentinel host sample */
+export type DemoServerMetricSample = {
+  /** cpu usage in percent */
+  cpu: number
+  /** memory usage in percent */
+  memory: number
+  /** root disk usage in percent */
+  disk: number
+  /** received bytes per second */
+  rx: number
+  /** sent bytes per second */
+  tx: number
+  load1: number
+  load5: number
+  load15: number
+}
+
+const TAU = Math.PI * 2
+
+/**
+ * deterministic noise
+ *
+ * @param seed seed text
+ *
+ * @returns value between -1 and 1
+ */
+const noise = (seed: string): number => (hash(seed) / 0xffffffff) * 2 - 1
+
+/**
+ * slow wave with a seeded phase
+ *
+ * @param time point in time
+ * @param periodMs wave period
+ * @param seed seed text for the phase
+ *
+ * @returns value between -1 and 1
+ */
+const wave = (time: number, periodMs: number, seed: string): number =>
+  Math.sin((TAU * time) / periodMs + (hash(seed) % 360) * (Math.PI / 180))
+
+const round = (value: number, digits = 2) => Math.round(value * 10 ** digits) / 10 ** digits
+
+/**
+ * host usage of a demo server at a point in time
+ *
+ * values are a pure function of the server and the time, so polling keeps
+ * returning new samples while older ones never change
+ *
+ * @param seed server seed
+ * @param time sample time
+ *
+ * @returns sample
+ */
+export const serverMetricSample = (seed: string, time: number): DemoServerMetricSample => {
+  const cores = between(2, 8, `${seed}:cores`)
+  const cpuBase = between(6, 28, `${seed}:cpu`)
+  const cpuTrend =
+    cpuBase + 9 * wave(time, 7 * 60_000, `${seed}:cpu:slow`) + 4 * wave(time, 97_000, `${seed}:cpu:fast`)
+  const cpu = Math.min(98, Math.max(1, cpuTrend + 5 * noise(`${seed}:cpu:${time}`)))
+
+  const memory = between(38, 72, `${seed}:memory`) + 4 * wave(time, 30 * 60_000, `${seed}:memory:slow`)
+  const disk = between(24, 61, `${seed}:disk`) + 0.4 * wave(time, 6 * 60 * 60_000, `${seed}:disk:slow`)
+
+  const traffic = 1 + 0.5 * wave(time, 5 * 60_000, `${seed}:net`)
+  const rx = between(40_000, 400_000, `${seed}:rx`) * traffic * (1 + 0.25 * noise(`${seed}:rx:${time}`))
+  const tx = between(15_000, 160_000, `${seed}:tx`) * traffic * (1 + 0.25 * noise(`${seed}:tx:${time}`))
+
+  return {
+    cpu: round(cpu),
+    memory: round(memory + 0.8 * noise(`${seed}:memory:${time}`)),
+    disk: round(disk),
+    rx: Math.round(rx),
+    tx: Math.round(tx),
+    load1: round((cores * cpu) / 100),
+    load5: round((cores * cpuTrend) / 100),
+    load15: round((cores * cpuBase) / 100),
+  }
+}
