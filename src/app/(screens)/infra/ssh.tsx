@@ -133,10 +133,14 @@ export default function ServerSSH() {
   const trustNewKey = async () => {
     if (!shell.error?.fingerprint) return
     // the presented key's own type, a rebuilt server may have switched types
-    const trusted = await access.trustHostKey({
-      fingerprint: shell.error.fingerprint,
-      algorithm: shell.error.algorithm ?? "unknown",
-    })
+    // bound to the settings that saw the key, a change since then needs a fresh check
+    const trusted = await access.trustHostKey(
+      {
+        fingerprint: shell.error.fingerprint,
+        algorithm: shell.error.algorithm ?? "unknown",
+      },
+      shell.errorCredential ?? undefined
+    )
     if (trusted) void shell.connect()
   }
 
@@ -288,6 +292,12 @@ export default function ServerSSH() {
               title={access.isBusy ? "Checking..." : "Trust New Key"}
               disabled={access.isBusy}
               onPress={() => void trustNewKey()}
+            />
+            {/* a key seen under settings that changed since must be checked again */}
+            <Button
+              title="Connect Again"
+              disabled={access.isBusy}
+              onPress={() => void shell.connect()}
             />
           </Notice>
         ) : (

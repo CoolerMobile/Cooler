@@ -3,6 +3,7 @@ import { SshError, toSshError } from "@/lib/ssh/errors"
 import { perfEnabled, recordFrame, recordWrite, startSampling } from "@/lib/ssh/perf"
 import { TerminalEmulator, terminalText, type TerminalSnapshot } from "@/lib/ssh/terminal"
 import { useSshStore } from "@/lib/stores/ssh"
+import type { SshCredential } from "@/lib/types/ssh"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 
 export type SshShellStatus = "idle" | "connecting" | "connected" | "closed" | "error"
@@ -58,6 +59,8 @@ export const useSshShell = (
   )
   const [status, setStatus] = useState<SshShellStatus>("idle")
   const [error, setError] = useState<SshError | null>(null)
+  // the credential the failed attempt used, a host key it reported belongs to that one only
+  const [errorCredential, setErrorCredential] = useState<SshCredential | null>(null)
   const snapshotRef = useRef<TerminalSnapshot | null>(null)
   const listenersRef = useRef(new Set<() => void>())
 
@@ -152,6 +155,8 @@ export const useSshShell = (
 
     closeShell()
     const attempt = attemptRef.current
+    // what this attempt connects with, a save just before it may not have reached this render yet
+    const attempted = useSshStore.getState().credentials[instanceId] ?? null
 
     terminalRef.current ??= new TerminalEmulator(current.cols, current.rows, {
       onReply: (data) => void shellRef.current?.write(data).catch(() => {}),
@@ -160,6 +165,7 @@ export const useSshShell = (
 
     setStatus("connecting")
     setError(null)
+    setErrorCredential(null)
     print(notice(`Connecting to ${credential.username}@${credential.host}...`))
 
     try {
@@ -204,6 +210,7 @@ export const useSshShell = (
       sessionRef.current?.release()
       sessionRef.current = null
       setError(sshError)
+      setErrorCredential(attempted)
       setStatus("error")
       print(failure(sshError.message))
       if (sshError.code === "ERR_SSH_CONNECT" || sshError.code === "ERR_SSH_TIMEOUT") {
@@ -291,6 +298,7 @@ export const useSshShell = (
     () => ({
       status,
       error,
+      errorCredential,
       source,
       applicationCursorKeys,
       bracketedPaste,
@@ -302,6 +310,7 @@ export const useSshShell = (
     [
       status,
       error,
+      errorCredential,
       source,
       applicationCursorKeys,
       bracketedPaste,

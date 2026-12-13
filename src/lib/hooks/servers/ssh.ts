@@ -104,11 +104,12 @@ export const useSshAccess = (instanceId: string | undefined) => {
    * trust the key a server presented after a mismatch, e.g. after a rebuild
    *
    * @param hostKey key to trust, defaults to the one from the last mismatch
+   * @param presentedTo the credential whose connection presented the key
    *
    * @returns connection check, or null when it failed
    */
   const trustHostKey = useCallback(
-    (hostKey?: SshHostKey) =>
+    (hostKey?: SshHostKey, presentedTo?: SshCredential) =>
       run(async (id) => {
         const fingerprint = hostKey?.fingerprint ?? error?.fingerprint
         if (!fingerprint)
@@ -118,11 +119,15 @@ export const useSshAccess = (instanceId: string | undefined) => {
           )
 
         // the type of the key being trusted, a rebuilt server may use a different one
-        await trustSshHostKey(id, {
-          fingerprint,
-          algorithm:
-            hostKey?.algorithm ?? (hostKey ? null : error?.algorithm) ?? "unknown",
-        })
+        await trustSshHostKey(
+          id,
+          {
+            fingerprint,
+            algorithm:
+              hostKey?.algorithm ?? (hostKey ? null : error?.algorithm) ?? "unknown",
+          },
+          presentedTo
+        )
         return testSshConnection(id)
       }),
     [error?.algorithm, error?.fingerprint, run]
