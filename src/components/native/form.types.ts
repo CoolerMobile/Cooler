@@ -1,5 +1,6 @@
 import type { NativeIconName } from "@/components/native/icons"
 import type { ReactElement, ReactNode } from "react"
+import type { ViewProps } from "react-native"
 
 export type FormProps = {
   children?: ReactNode
@@ -15,6 +16,8 @@ export type FormSheetProps = {
   children?: ReactNode
   open: boolean
   onDismiss: () => void
+  /** sheet title, an inline navigation title on ios and a headline on android */
+  title?: string
   /** sheet height as a fraction of the screen, ios only, android sizes to content */
   fraction?: number
 }
@@ -29,8 +32,8 @@ type RowBase = {
   icon?: NativeIconName
   /** overrides the accent tint of the icon */
   iconColor?: string
-  title: string
-  subtitle?: string
+  title?: string
+  subtitle?: ReactNode
   disabled?: boolean
 }
 
@@ -38,7 +41,7 @@ type RowBase = {
  * secondary row action, a swipe action on ios and a trailing icon button on android
  */
 export type FormRowAction = {
-  title: string
+  title?: string
   icon: NativeIconName
   role?: "default" | "destructive"
   onPress: () => void
@@ -59,6 +62,8 @@ export type FormRowProps = RowBase & {
   subtitleLines?: number
   /** lets the subtitle be copied, text selection on ios and a copy button on android */
   copyable?: boolean
+  /** native content below the title and subtitle, such as a usage bar */
+  children?: ReactNode
 }
 
 export type FormToggleProps = RowBase & {
@@ -145,3 +150,9 @@ export type FormHostedProps = {
   /** row content height */
   height: number
 }
+
+/**
+ * react native view in a form row, sized to its content and styled with
+ * className like any other view
+ */
+export type FormViewProps = ViewProps

@@ -1,6 +1,6 @@
 import { useAppLocked } from "@/components/custom/app-lock"
 import { NativeHost } from "@/components/native/host"
-import { NativeIcons, type NativeIconName } from "@/components/native/icons"
+import { nativeIcon, type NativeIconName } from "@/components/native/icons"
 import type {
   FormHostedProps,
   FormButtonProps,
@@ -16,6 +16,7 @@ import type {
   FormTextFieldProps,
   FormTimeProps,
   FormToggleProps,
+  FormViewProps,
 } from "@/components/native/form.types"
 import { RNHostView, TextInput } from "@expo/ui"
 import {
@@ -28,6 +29,7 @@ import {
   HStack,
   Image,
   Label,
+  NavigationStack,
   Picker,
   ProgressView,
   Section as SwiftSection,
@@ -48,6 +50,9 @@ import {
   listRowBackground,
   listRowInsets,
   monospacedDigit,
+  navigationBarTitleDisplayMode,
+  navigationTitle,
+  padding,
   pickerStyle,
   presentationDetents,
   presentationDragIndicator,
@@ -55,12 +60,13 @@ import {
   tag,
   tint,
 } from "@expo/ui/swift-ui/modifiers"
+import type { ReactNode } from "react"
 import { PlatformColor, View } from "react-native"
 import type { SFSymbol } from "sf-symbols-typescript"
 
 export type * from "@/components/native/form.types"
 
-const symbol = (icon: NativeIconName) => NativeIcons[icon] as SFSymbol
+const symbol = (icon: NativeIconName) => nativeIcon(icon) as SFSymbol
 
 /**
  * absolute label colors, hierarchical styles would pick up the button tint
@@ -68,6 +74,16 @@ const symbol = (icon: NativeIconName) => NativeIcons[icon] as SFSymbol
 const primary = foregroundStyle({ type: "color", color: PlatformColor("label") })
 const secondary = foregroundStyle({ type: "color", color: PlatformColor("secondaryLabel") })
 const tertiary = foregroundStyle({ type: "color", color: PlatformColor("tertiaryLabel") })
+
+/**
+ * whether a node is plain text
+ *
+ * @param node node to check
+ *
+ * @returns {boolean} plain text
+ */
+const isText = (node: ReactNode): node is string | number =>
+  typeof node === "string" || typeof node === "number"
 
 const disabledModifiers = (disabled?: boolean) => (disabled ? [disabledModifier(true)] : undefined)
 
@@ -88,8 +104,9 @@ function Form({ children, onRefresh }: FormProps) {
  * sheets are presented above the app lock cover, so they hide while the app
  * is locked and come back once it unlocks
  */
-function Sheet({ children, open, onDismiss, fraction = 0.5 }: FormSheetProps) {
+function Sheet({ children, open, onDismiss, title, fraction = 0.5 }: FormSheetProps) {
   const locked = useAppLocked()
+  const presentation = [presentationDetents([{ fraction }]), presentationDragIndicator("visible")]
 
   return (
     <NativeHost style={{ position: "absolute" }} pointerEvents="none">
@@ -100,9 +117,18 @@ function Sheet({ children, open, onDismiss, fraction = 0.5 }: FormSheetProps) {
           if (!presented && !locked) onDismiss()
         }}
         fitToContents={false}>
-        <Group modifiers={[presentationDetents([{ fraction }]), presentationDragIndicator("visible")]}>
-          <SwiftForm>{children}</SwiftForm>
-        </Group>
+        {/* a titled sheet gets a navigation bar, so the title sits centered like any system sheet */}
+        {title ? (
+          <NavigationStack modifiers={presentation}>
+            <SwiftForm modifiers={[navigationTitle(title), navigationBarTitleDisplayMode("inline")]}>
+              {children}
+            </SwiftForm>
+          </NavigationStack>
+        ) : (
+          <Group modifiers={presentation}>
+            <SwiftForm>{children}</SwiftForm>
+          </Group>
+        )}
       </BottomSheet>
     </NativeHost>
   )
@@ -120,7 +146,7 @@ function Section({ children, title, footer }: FormSectionProps) {
 }
 
 /**
- * row label, an optional icon beside a title and subtitle
+ * row label, an optional icon beside a title, subtitle and inner content
  */
 function RowLabel({
   icon,
@@ -129,11 +155,16 @@ function RowLabel({
   subtitle,
   subtitleLines,
   copyable,
-}: Pick<FormRowProps, "icon" | "iconColor" | "title" | "subtitle" | "subtitleLines" | "copyable">) {
+  children,
+}: Pick<
+  FormRowProps,
+  "icon" | "iconColor" | "title" | "subtitle" | "subtitleLines" | "copyable" | "children"
+>) {
   const text = (
     <VStack alignment="leading" spacing={2}>
       <Text modifiers={[primary]}>{title}</Text>
-      {subtitle ? (
+      {/* only plain text fits in a swiftui text, anything else is rendered as is */}
+      {!subtitle ? null : isText(subtitle) ? (
         <Text
           modifiers={[
             font({ textStyle: "subheadline" }),
@@ -143,14 +174,26 @@ function RowLabel({
           ]}>
           {subtitle}
         </Text>
+      ) : (
+        subtitle
+      )}
+      {/* inner content sits under the text, aligned with the title like the android supporting content */}
+      {children ? (
+        <VStack alignment="leading" spacing={6} modifiers={[padding({ top: 6 })]}>
+          {children}
+        </VStack>
       ) : null}
     </VStack>
   )
 
   if (!icon) return text
 
+  // expo image defaults to a fixed 24pt font, body matches the systemImage label icon
   return iconColor ? (
-    <Label icon={<Image systemName={symbol(icon)} color={iconColor} />}>{text}</Label>
+    <Label
+      icon={<Image systemName={symbol(icon)} color={iconColor} modifiers={[font({ textStyle: "body" })]} />}>
+      {text}
+    </Label>
   ) : (
     <Label systemImage={symbol(icon)}>{text}</Label>
   )
@@ -379,6 +422,17 @@ function HostedRow({ children, height }: FormHostedProps) {
   )
 }
 
+/**
+ * react native view in a form row, sized to its content
+ */
+function ViewRow({ style, ...props }: FormViewProps) {
+  return (
+    <RNHostView matchContents={{ vertical: true }}>
+      <View {...props} style={[{ width: "100%" }, style]} />
+    </RNHostView>
+  )
+}
+
 export const NativeForm = Object.assign(Form, {
   Sheet,
   Section,
@@ -389,6 +443,7 @@ export const NativeForm = Object.assign(Form, {
   TextField: TextFieldRow,
   Button: ButtonRow,
   Hosted: HostedRow,
+  View: ViewRow,
   Segmented,
   Progress: ProgressRow,
   Empty,
