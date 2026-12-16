@@ -5,9 +5,7 @@
 </div>
 
 > [!TIP]
-> Cooler is now available on the [App Store](https://apps.apple.com/app/cooler-for-coolify/id6821412351)!
->
-> The Android version is under review; if you'd like to join the Beta, contact us [directly](mailto:support@getcooler.app).
+> Cooler is available on the [App Store](https://apps.apple.com/app/cooler-for-coolify/id6821412351) and the [Play Store](https://play.google.com/store/apps/details?id=app.getcooler.cooler)!
 
 ## What Cooler does
 
@@ -29,11 +27,12 @@ Cooler is designed for dependable day-to-day visibility and small operational ac
 
 ## Download
 
+The iOS app is now available on the [App Store](https://apps.apple.com/app/cooler-for-coolify/id6821412351), and the Android version is available on the [Play Store](https://play.google.com/store/apps/details?id=app.getcooler.cooler).
+
 The latest release is available from the [GitHub Releases](https://github.com/CoolerMobile/Cooler/releases) page:
 
 - `Cooler-<channel>-<version>-<system>.<apk|ipa>`
 
-The iOS app is now available on the [App Store](https://apps.apple.com/app/cooler-for-coolify/id6821412351), and the Android version is under review.
 Nightly builds are created explicitly for testing the latest changes; stable releases are also created manually by project maintainers.
 
 ## Privacy and diagnostics
